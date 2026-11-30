@@ -1,106 +1,11 @@
 #include "ext4_vfs.h"
 #include "../common/ext4_errno.h"
+#include "../extent/extent_walk.h"
 #include "../overlay/overlay_vfs.h"
 #include "../trace/perfetto_trace.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define WRITE_MAX_IO_BLKS 1024U
-
-static int is_extent_end_err_w(errcode_t retval) {
-    if (retval == EXT2_ET_EXTENT_NOT_FOUND) return 1;
-#ifdef EXT2_ET_EXTENT_NO_NEXT
-    if (retval == EXT2_ET_EXTENT_NO_NEXT) return 1;
-#endif
-    return 0;
-}
-
-static errcode_t find_next_leaf_after(ext2_extent_handle_t ehandle,
-                                      struct ext2fs_extent *out_next) {
-    struct ext2fs_extent ext;
-    errcode_t rc = ext2fs_extent_get(ehandle, EXT2_EXTENT_NEXT_SIB, &ext);
-    if (rc == 0) {
-        *out_next = ext;
-        return 0;
-    }
-    if (rc != EXT2_ET_EXTENT_NO_NEXT) {
-        return rc;
-    }
-    for (;;) {
-        rc = ext2fs_extent_get(ehandle, EXT2_EXTENT_UP, &ext);
-        if (rc == EXT2_ET_EXTENT_NO_UP) {
-            return EXT2_ET_EXTENT_NO_NEXT;
-        }
-        if (rc != 0) {
-            return rc;
-        }
-        rc = ext2fs_extent_get(ehandle, EXT2_EXTENT_NEXT_SIB, &ext);
-        if (rc == 0) {
-            while (!(ext.e_flags & EXT2_EXTENT_FLAGS_LEAF)) {
-                rc = ext2fs_extent_get(ehandle, EXT2_EXTENT_DOWN, &ext);
-                if (rc != 0) return rc;
-            }
-            *out_next = ext;
-            return 0;
-        }
-        if (rc != EXT2_ET_EXTENT_NO_NEXT) {
-            return rc;
-        }
-    }
-}
-
-static errcode_t write_data_blocks(ext2_filsys fs, blk64_t pblk, const uint8_t *src,
-                                   uint32_t in_blk, uint32_t byte_len,
-                                   int already_initialized, uint8_t *blk_buf) {
-    uint32_t bsz = (uint32_t)fs->blocksize;
-    uint32_t rem = byte_len;
-    blk64_t cur_pblk = pblk;
-    errcode_t retval = 0;
-
-    if (rem == 0) return 0;
-
-    if (in_blk != 0 || rem < bsz) {
-        uint32_t c = bsz - in_blk;
-        if (c > rem) c = rem;
-        if (already_initialized) {
-            retval = io_channel_read_blk64(fs->io, cur_pblk, 1, blk_buf);
-            if (retval != 0) return retval;
-        } else {
-            memset(blk_buf, 0, bsz);
-        }
-        memcpy(blk_buf + in_blk, src, c);
-        retval = io_channel_write_blk64(fs->io, cur_pblk, 1, blk_buf);
-        if (retval != 0) return retval;
-        src += c;
-        rem -= c;
-        cur_pblk++;
-    }
-
-    while (rem >= bsz) {
-        uint32_t full_blks = rem / bsz;
-        uint32_t batch = (full_blks > WRITE_MAX_IO_BLKS) ? WRITE_MAX_IO_BLKS : full_blks;
-        retval = io_channel_write_blk64(fs->io, cur_pblk, (int)batch, src);
-        if (retval != 0) return retval;
-        src += (size_t)batch * bsz;
-        rem -= batch * bsz;
-        cur_pblk += batch;
-    }
-
-    if (rem > 0) {
-        if (already_initialized) {
-            retval = io_channel_read_blk64(fs->io, cur_pblk, 1, blk_buf);
-            if (retval != 0) return retval;
-        } else {
-            memset(blk_buf, 0, bsz);
-        }
-        memcpy(blk_buf, src, rem);
-        retval = io_channel_write_blk64(fs->io, cur_pblk, 1, blk_buf);
-        if (retval != 0) return retval;
-    }
-
-    return 0;
-}
 
 static errcode_t ext4_vfs_write_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino,
                                         struct ext2_inode_large *full_ino,
@@ -128,13 +33,8 @@ static errcode_t ext4_vfs_write_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino,
         return EXT2_ET_FILE_TOO_BIG;
     }
 
-    if (bsz <= sizeof(stack_blk)) {
-        blk_buf = stack_blk;
-    } else {
-        heap_blk = (uint8_t *)malloc(bsz);
-        if (!heap_blk) return EXT2_ET_NO_MEMORY;
-        blk_buf = heap_blk;
-    }
+    retval = ext4_extent_block_buf(bsz, stack_blk, sizeof(stack_blk), &heap_blk, &blk_buf);
+    if (retval != 0) return retval;
 
     retval = ext2fs_extent_open2(fs, ino, (struct ext2_inode *)full_ino, &ehandle);
     if (retval != 0) {
@@ -171,9 +71,9 @@ static errcode_t ext4_vfs_write_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino,
             max_bytes = avail_blks * (uint64_t)bsz - (uint64_t)in_blk;
             take = (rem_bytes < max_bytes) ? (uint32_t)rem_bytes : (uint32_t)max_bytes;
 
-            retval = write_data_blocks(fs, ext.e_pblk + off_in_ext,
-                                       (const uint8_t *)buf + done,
-                                       in_blk, take, 1, blk_buf);
+            retval = ext4_extent_write_data_blocks(fs, ext.e_pblk + off_in_ext,
+                                                   (const uint8_t *)buf + done,
+                                                   in_blk, take, 1, blk_buf);
             if (retval != 0) break;
             done += take;
         } else if (retval == EXT2_ET_EXTENT_NOT_FOUND) {
@@ -205,13 +105,13 @@ static errcode_t ext4_vfs_write_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino,
                 errcode_t ret_next;
                 has_left = 1;
                 left_ext = cur_ext;
-                ret_next = find_next_leaf_after(ehandle, &next_ext);
+                ret_next = ext4_extent_find_next_leaf_after(ehandle, &next_ext);
                 if (ret_next == 0) {
                     if (next_ext.e_lblk > cur_lblk &&
                         next_ext.e_lblk - cur_lblk < max_hole_blks) {
                         max_hole_blks = next_ext.e_lblk - cur_lblk;
                     }
-                } else if (!is_extent_end_err_w(ret_next)) {
+                } else if (!ext4_extent_is_end_err(ret_next)) {
                     retval = ret_next;
                     break;
                 }
@@ -245,8 +145,8 @@ static errcode_t ext4_vfs_write_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino,
 
                         /* Keep blocks marked in bitmap while writing data before committing metadata */
                         ext2fs_block_alloc_stats_range(fs, pblk, (blk_t)plen, +1);
-                        retval = write_data_blocks(fs, pblk, (const uint8_t *)buf + done,
-                                                   in_blk, take, 0, blk_buf);
+                        retval = ext4_extent_write_data_blocks(fs, pblk, (const uint8_t *)buf + done,
+                                                               in_blk, take, 0, blk_buf);
                         if (retval != 0) {
                             ext2fs_block_alloc_stats_range(fs, pblk, (blk_t)plen, -1);
                             break;
@@ -283,8 +183,8 @@ static errcode_t ext4_vfs_write_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino,
 
                 /* Keep blocks marked in bitmap first so extent-tree splits cannot reuse them */
                 ext2fs_block_alloc_stats_range(fs, pblk, (blk_t)plen, +1);
-                retval = write_data_blocks(fs, pblk, (const uint8_t *)buf + done,
-                                           in_blk, take, 0, blk_buf);
+                retval = ext4_extent_write_data_blocks(fs, pblk, (const uint8_t *)buf + done,
+                                                       in_blk, take, 0, blk_buf);
                 if (retval != 0) {
                     ext2fs_block_alloc_stats_range(fs, pblk, (blk_t)plen, -1);
                     break;
@@ -378,11 +278,7 @@ int ext4_vfs_write_stat(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, const void *buf, ui
 
             if (ctx->enable_rw_fast_io &&
                 cur_len > 0 &&
-                LINUX_S_ISREG(full_ino.i_mode) &&
-                (full_ino.i_flags & EXT4_EXTENTS_FL) &&
-                !(full_ino.i_flags & EXT4_INLINE_DATA_FL) &&
-                !ext2fs_has_feature_bigalloc(ctx->fs->super) &&
-                !(ctx->fs->flags & EXT2_FLAG_SHARE_DUP)) {
+                ext4_extent_fast_io_supported(ctx->fs, (const struct ext2_inode *)&full_ino)) {
                 uint32_t fast_written = 0;
                 need_fallback = 0;
                 retval = ext4_vfs_write_extents(ctx, ino, &full_ino, cur_buf, cur_offset,

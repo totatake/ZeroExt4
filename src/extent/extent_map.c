@@ -2,6 +2,7 @@
 #include "../common/ext4_errno.h"
 #include "../io/win32_io.h"
 #include "../trace/perfetto_trace.h"
+#include "extent_walk.h"
 #include <errno.h>
 #include <malloc.h>
 #include <stdlib.h>
@@ -69,14 +70,6 @@ static int extent_append_run(ext4_extent_map_t *map, uint64_t logical_off,
     return 0;
 }
 
-static int is_extent_end_err(errcode_t retval) {
-    if (retval == EXT2_ET_EXTENT_NOT_FOUND) return 1;
-#ifdef EXT2_ET_EXTENT_NO_NEXT
-    if (retval == EXT2_ET_EXTENT_NO_NEXT) return 1;
-#endif
-    return 0;
-}
-
 static int extract_from_extent_tree(ext2_filsys fs, ext2_ino_t ino,
                                     struct ext2_inode *inode, ext4_extent_map_t *map) {
     ext2_extent_handle_t handle = NULL;
@@ -88,7 +81,7 @@ static int extract_from_extent_tree(ext2_filsys fs, ext2_ino_t ino,
     if (retval) return ext4_errcode_to_errno(retval);
 
     retval = ext2fs_extent_get(handle, EXT2_EXTENT_ROOT, &ext);
-    if (is_extent_end_err(retval)) {
+    if (ext4_extent_is_end_err(retval)) {
         ext2fs_extent_free(handle);
         return 0;
     }
@@ -113,7 +106,7 @@ static int extract_from_extent_tree(ext2_filsys fs, ext2_ino_t ino,
 
     ext2fs_extent_free(handle);
     if (rc != 0) return rc;
-    if (retval != 0 && !is_extent_end_err(retval)) {
+    if (retval != 0 && !ext4_extent_is_end_err(retval)) {
         return ext4_errcode_to_errno(retval);
     }
     return 0;

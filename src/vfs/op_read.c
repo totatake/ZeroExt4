@@ -1,6 +1,7 @@
 #include "ext4_vfs.h"
 #include "../common/ext4_errno.h"
 #include "../extent/extent_map.h"
+#include "../extent/extent_walk.h"
 #include "../overlay/overlay_vfs.h"
 #include "../trace/perfetto_trace.h"
 #include <errno.h>
@@ -9,7 +10,6 @@
 
 #define STD_READ_BATCH_RUNS   64U
 #define STD_READ_MAX_RUN_SIZE (4U * 1024U * 1024U)
-#define STD_READ_MAX_IO_BLKS  1024U
 
 typedef struct std_read_run {
     uint64_t pblk;
@@ -18,48 +18,6 @@ typedef struct std_read_run {
     uint32_t byte_len;
     int      is_hole;
 } std_read_run_t;
-
-static int is_extent_end_err(errcode_t retval) {
-    if (retval == EXT2_ET_EXTENT_NOT_FOUND) return 1;
-#ifdef EXT2_ET_EXTENT_NO_NEXT
-    if (retval == EXT2_ET_EXTENT_NO_NEXT) return 1;
-#endif
-    return 0;
-}
-
-static errcode_t find_next_leaf_after(ext2_extent_handle_t ehandle,
-                                      struct ext2fs_extent *out_next) {
-    struct ext2fs_extent ext;
-    errcode_t rc = ext2fs_extent_get(ehandle, EXT2_EXTENT_NEXT_SIB, &ext);
-    if (rc == 0) {
-        *out_next = ext;
-        return 0;
-    }
-    if (rc != EXT2_ET_EXTENT_NO_NEXT) {
-        return rc;
-    }
-    for (;;) {
-        rc = ext2fs_extent_get(ehandle, EXT2_EXTENT_UP, &ext);
-        if (rc == EXT2_ET_EXTENT_NO_UP) {
-            return EXT2_ET_EXTENT_NO_NEXT;
-        }
-        if (rc != 0) {
-            return rc;
-        }
-        rc = ext2fs_extent_get(ehandle, EXT2_EXTENT_NEXT_SIB, &ext);
-        if (rc == 0) {
-            while (!(ext.e_flags & EXT2_EXTENT_FLAGS_LEAF)) {
-                rc = ext2fs_extent_get(ehandle, EXT2_EXTENT_DOWN, &ext);
-                if (rc != 0) return rc;
-            }
-            *out_next = ext;
-            return 0;
-        }
-        if (rc != EXT2_ET_EXTENT_NO_NEXT) {
-            return rc;
-        }
-    }
-}
 
 static int ext4_vfs_standard_read_fallback_locked(ext4_vfs_ctx_t *ctx, ext2_ino_t ino,
                                                   void *buf, uint64_t offset,
@@ -146,11 +104,7 @@ static int ext4_vfs_standard_read_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, v
         goto out;
     }
 
-    if (!LINUX_S_ISREG(inode.i_mode) ||
-        !(inode.i_flags & EXT4_EXTENTS_FL) ||
-        (inode.i_flags & EXT4_INLINE_DATA_FL) ||
-        ext2fs_has_feature_bigalloc(ctx->fs->super) ||
-        (ctx->fs->flags & EXT2_FLAG_SHARE_DUP)) {
+    if (!ext4_extent_fast_io_supported(ctx->fs, &inode)) {
         rc = ext4_vfs_standard_read_fallback_locked(ctx, ino, buf, offset, length, out_read);
         goto out;
     }
@@ -174,15 +128,10 @@ static int ext4_vfs_standard_read_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, v
 
     bsz = (uint32_t)ctx->fs->blocksize;
     io = ctx->fs->io;
-    if (bsz <= sizeof(stack_blk)) {
-        blk_buf = stack_blk;
-    } else {
-        heap_blk = (uint8_t *)malloc(bsz);
-        if (!heap_blk) {
-            rc = -ENOMEM;
-            goto out;
-        }
-        blk_buf = heap_blk;
+    retval = ext4_extent_block_buf(bsz, stack_blk, sizeof(stack_blk), &heap_blk, &blk_buf);
+    if (retval != 0) {
+        rc = ext4_errcode_to_errno(retval);
+        goto out;
     }
 
     cur_pos = offset;
@@ -252,11 +201,11 @@ static int ext4_vfs_standard_read_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, v
                     hole_bytes = hole_blks * (uint64_t)bsz - (uint64_t)in_blk;
                 } else {
                     struct ext2fs_extent next_ext;
-                    retval = find_next_leaf_after(ehandle, &next_ext);
+                    retval = ext4_extent_find_next_leaf_after(ehandle, &next_ext);
                     if (retval == 0 && next_ext.e_lblk > lblk) {
                         blk64_t hole_blks = next_ext.e_lblk - lblk;
                         hole_bytes = hole_blks * (uint64_t)bsz - (uint64_t)in_blk;
-                    } else if (retval != 0 && !is_extent_end_err(retval)) {
+                    } else if (retval != 0 && !ext4_extent_is_end_err(retval)) {
                         ext2fs_extent_free(ehandle);
                         rc = ext4_errcode_to_errno(retval);
                         goto out;
@@ -318,40 +267,10 @@ static int ext4_vfs_standard_read_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, v
                 continue;
             }
 
-            if (off_in_blk != 0 || rem_r < bsz) {
-                uint32_t c = bsz - off_in_blk;
-                if (c > rem_r) c = rem_r;
-                retval = io_channel_read_blk64(io, cur_pblk, 1, blk_buf);
-                if (retval != 0) {
-                    rc = ext4_errcode_to_errno(retval);
-                    goto out;
-                }
-                memcpy(dst, blk_buf + off_in_blk, c);
-                dst += c;
-                rem_r -= c;
-                cur_pblk++;
-            }
-
-            while (rem_r >= bsz) {
-                uint32_t full_blks = rem_r / bsz;
-                uint32_t batch = (full_blks > STD_READ_MAX_IO_BLKS) ? STD_READ_MAX_IO_BLKS : full_blks;
-                retval = io_channel_read_blk64(io, cur_pblk, (int)batch, dst);
-                if (retval != 0) {
-                    rc = ext4_errcode_to_errno(retval);
-                    goto out;
-                }
-                dst += (size_t)batch * bsz;
-                rem_r -= batch * bsz;
-                cur_pblk += batch;
-            }
-
-            if (rem_r > 0) {
-                retval = io_channel_read_blk64(io, cur_pblk, 1, blk_buf);
-                if (retval != 0) {
-                    rc = ext4_errcode_to_errno(retval);
-                    goto out;
-                }
-                memcpy(dst, blk_buf, rem_r);
+            retval = ext4_extent_read_data_blocks(io, bsz, cur_pblk, dst, off_in_blk, rem_r, blk_buf);
+            if (retval != 0) {
+                rc = ext4_errcode_to_errno(retval);
+                goto out;
             }
         }
 

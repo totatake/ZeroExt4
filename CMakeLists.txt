@@ -170,6 +170,7 @@ add_library(zeroext4_core STATIC
     src/disk/disk_scanner.c
     src/disk/fsck_lite.c
     src/extent/extent_map.c
+    src/extent/extent_walk.c
     src/overlay/overlay_vfs.c
     src/overlay/overlay_tools.c
     src/vfs/op_init.c
