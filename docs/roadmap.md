@@ -38,8 +38,8 @@
 
 したがって今後の拡張は、単なる機能追加よりも以下の**設計上の安全境界**を守りながら段階的に進める。
 
-- **Direct Extent I/O は Lower Read-Only 限定を維持する**:
-  - 現行どおり **Read-Only（既定 ON）** および **Overlay Lower 側（既定 ON）** に限定し、**`--rw` では既定無効・`--direct-io` 併用拒否** のポリシーを維持する。`libext2fs` の内部 dirty buffer・journal・inode cache が関与する直接書き込みモードでの物理セクタバイパスは、わずかな無効化遅延やキャッシュ不整合が重大なデータ破損・Read-After-Write 不整合に直結するため解禁しない。
+- **Direct Extent I/O（RO Fast I/O）は Lower Read-Only 限定を維持する**:
+  - 現行どおり **Read-Only（既定 ON）** および **Overlay Lower 側（既定 ON）** に限定し、**`--rw` では既定無効・`--rw` と `--ro-fast-io` の併用拒否（`-EINVAL`）** のポリシーを維持する。`libext2fs` の内部 dirty buffer・journal・inode cache が関与する直接書き込みモードでの物理セクタバイパスは、わずかな無効化遅延やキャッシュ不整合が重大なデータ破損・Read-After-Write 不整合に直結するため解禁しない。
 - **Windows 上での破壊的 FS 自動修復（`e2fsck -y` 相当）は非目標とする**:
   - ext4 の修復は Linux 本家の `e2fsck` が最も安全かつ正確である。`ZeroExt4` は未再生ジャーナル／エラーフラグ／不整合の確実な検出と非破壊の事前診断（`inspect` / `fsck-lite`）に徹し、危険なボリュームに対する不用意な RW マウントを確実に阻止する。
 
@@ -54,7 +54,7 @@
 | **Phase 3**<br>（中長期） | **ext4 互換性・読み取り専用診断・RW 標準経路の改善** | `fscrypt` / 外部ジャーナル等の明示検出＆`--ignore-csum-errors`、非破壊診断 `zeroext4 fsck-lite`、多段 extent / sparse / inline / csum 破損境界テスト、既定 `--rw` のステートレス `libext2fs` 経路維持＆`inline_data` 境界修正 | **完了** |
 | **Phase 4**<br>（長期） | **配布パッケージング・エコシステム拡充** | `winget` マニフェスト、`.NET` 自己完結／AOT 配布評価、停止済み WSL2 `ext4.vhdx` 連携・稼働中衝突プリチェック | **低〜中** |
 | **Phase 5A**<br>（最優先） | **RW 整合性・検証自動化の強化** | `--rw` の JBD2 ジャーナル方針 ADR 化、`--rw-fast-io` 昇格基準定義、WSL2 / `winfsp-tests` の Nightly CI ジョブ化 | **高** |
-| **Phase 5B**<br>（中期） | **POSIX 互換境界の明確化** | ハードリンク・`xattr` / EA・`PersistentAcls` について `docs/requirements.md` 非目標明記または `ADR-0015` 以降で境界定義 | **中** |
+| **Phase 5B**<br>（中期） | **POSIX 互換境界の明確化** | ハードリンク・`xattr` / EA・`PersistentAcls` について `docs/requirements.md` 非目標明記または `ADR-0016` 以降で境界定義（`ADR-0015` は fast-io 統合に充当済み） | **中** |
 | **Phase 5C**<br>（中期） | **WinFsp 拡張コールバック・変更通知** | `ReadDirectoryChangeNotification` (dirnotify) 検討、バイトレンジロック (`LockArea`/`UnlockArea`)・`GetStreamInfo` 等未実装コールバックの要否整理 | **中** |
 
 ---
@@ -135,10 +135,10 @@
   - **Pass 3**: 割り当て済み inode の CRC32C チェックサム、`EXT4_EXTENTS_FL` ツリーの論理オフセット単調性／重複／物理ブロック境界・ビットマップ整合・複数ファイル間の物理ブロック重複検出 (`EXTENT_DUPLICATE_BLOCK`)
   - **Pass 4**: 全ディレクトリのブロックチェックサム・`rec_len`/`name_len`/inode 範囲・`.`/`..`・htree/inline_data 整合、孤立 inode チェーン (`s_last_orphan`) の循環・範囲検査、JBD2 ジャーナルヘッダ (`magic`, `s_start`, `s_errno`) 検査
 
-### 6.3 `--rw` 標準 `libext2fs` 経路の整合性維持・ポリシー明確化（完了）
+### 6.3 標準 `--rw` の `libext2fs` ステートレス経路の整合性維持・ポリシー明確化（完了）
 
 - **標準 `--rw` は完全ステートレス経路を維持（設計決定）**:
-  - 4 モードの役割と安全性境界を明確化するため、既定の `--rw` は Direct Extent I/O を無効としたまま **I/O ごとに `ext2fs_file_open` / `ext2fs_file_close` を行う完全ステートレスな上流 `libext2fs` リファレンス経路** を維持する方針を決定した（キャッシュ性能は `win32_io` 32 シャードブロックキャッシュおよび `libext2fs` inode キャッシュで確保し、高速化パスは実験的オプトイン `--rw --rw-fast-io` に明確分離）。
+  - 4 モードの役割と安全性境界を明確化するため、既定の `--rw` は RO Fast I/O（Direct Extent I/O）を無効としたまま **I/O ごとに `ext2fs_file_open` / `ext2fs_file_close` を行う完全ステートレスな上流 `libext2fs` リファレンス経路** を維持する方針を決定した（キャッシュ性能は `win32_io` 32 シャードブロックキャッシュおよび `libext2fs` inode キャッシュで確保し、高速化パスは実験的オプトイン `--rw --rw-fast-io` に明確分離）。この方針は [`ADR-0012`](adr/0012-lockless-direct-extent-io-ro-overlay-default.md) と [`ADR-0015`](adr/0015-extent-resolution-single-layer-and-fast-io-options.md) で明文化した。
   - また `ext4_vfs_standard_read_fallback_locked()` における `inline_data` 読み取り時の `EXT2_I_SIZE` 上限クランプ修正（上流 `ext2fs_file_read_inline_data` の余剰ゼロ埋め回避）と、標準 `--rw` 連続書込／別ハンドル間即時可視性／`truncate` 後 `fsck-lite` 整合性検証（`test_rw_standard_stateless_coherence`）を追加した。
 
 ---
@@ -161,13 +161,13 @@
 ### 8.1 Phase 5A — RW 整合性・検証自動化の強化（最優先）
 
 - **`--rw` の JBD2 ジャーナル方針の ADR 化**: 現行の `--rw` は `libext2fs` の非ジャーナル更新（`non-journaled updates`）であり、クラッシュ時整合性は ext4 構造自体に依存する。JBD2 トランザクション対応の採否および異常終了時の `EXT2_ERROR_FS` 自動設定方針を ADR として明文化する。
-- **`--rw-fast-io` の既定昇格基準と Nightly 検証ジョブ化**: `fsx` 型ファザー・4 GiB スパース境界・10 スレッド並列 RW ストレス・WinFsp 公式 `winfsp-tests`（45/45 PASS）に加え、`scripts/verify_e2fsck_wsl.ps1 -RandOps` と `scripts/run_winfsp_tests.ps1` を Nightly CI ジョブ化し、既定昇格の合否基準を定義する。
+- **`--rw-fast-io` の既定昇格基準と Nightly 検証ジョブ化**: `fsx` 型ファザー・4 GiB スパース境界・10 スレッド並列 RW ストレス・WinFsp 公式 `winfsp-tests`（45/45 PASS）に加え、`scripts/verify_e2fsck_wsl.ps1 -RandOps` と `scripts/run_winfsp_tests.ps1` を Nightly CI ジョブ化し、既定昇格の合否基準を定義する。昇格後も `--rw-fast-io` は **extent 配置解決の読み取り専用シーケンスキャッシュにとどめ、書き込み経路では extent キャッシュを登録・参照しない**（`ADR-0015` の extent キャッシュ境界）。
 
 ### 8.2 Phase 5B — POSIX 互換境界の明確化
 
 | 機能 | 現状 | 今後の方針 |
 | :--- | :--- | :--- |
-| ハードリンク | `i_links_count` の参照・デクリメントのみ実装（新規リンク作成経路なし） | [要件定義書](requirements.md) で非目標と明記するか、対応する場合は `ADR-0015` 以降で境界を定義 |
+| ハードリンク | `i_links_count` の参照・デクリメントのみ実装（新規リンク作成経路なし） | [要件定義書](requirements.md) で非目標と明記するか、対応する場合は `ADR-0016` 以降で境界を定義 |
 | `xattr` / EA | `libext2fs` の `ext_attr.c` はリンク済みだが WinFsp `GetEa`/`SetEa` および `user.*` 読取 API 未実装 | コンテナイメージ・SELinux/ACL 付きボリューム閲覧以外の対応要否を整理 |
 | UID/GID・ACL | `PersistentAcls = 0`・既定 SD 返却（`v0.11.0` で `--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode` を追加済み） | Windows 側からの動的 `chown`/`chmod`/ACL 変更をスコープ外とするか検討 |
 

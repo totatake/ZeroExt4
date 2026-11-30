@@ -17,9 +17,10 @@
 | `ADR-0009` | 管理者権限実行時のドライブレター可視性（Mount Manager 優先 + デスクトップユーザーセッションへのフォールバック） | Accepted | 2026-11-17 | [0009-elevated-drive-letter-visibility.md](0009-elevated-drive-letter-visibility.md) |
 | `ADR-0010` | WinFsp ABI 構造体レイアウトの検証とコンパイル時固定 | Accepted | 2026-11-17 | [0010-winfsp-abi-layout-assertions.md](0010-winfsp-abi-layout-assertions.md) |
 | `ADR-0011` | `UmFileContextIsUserContext2 = 1` によるハンドル単位コンテキスト管理 | Accepted | 2026-11-18 | [0011-handle-context-via-user-context2.md](0011-handle-context-via-user-context2.md) |
-| `ADR-0012` | RO / Overlay 既定有効・RW 自動無効のロックレス・エクステント直結 I/O | Accepted | 2026-11-18 | [0012-lockless-direct-extent-io-ro-overlay-default.md](0012-lockless-direct-extent-io-ro-overlay-default.md) |
+| `ADR-0012` | RO / Overlay 既定有効・RW 自動無効のロックレス・エクステント直結 I/O | Accepted（`ADR-0015` で Amended） | 2026-11-18 | [0012-lockless-direct-extent-io-ro-overlay-default.md](0012-lockless-direct-extent-io-ro-overlay-default.md) |
 | `ADR-0013` | NTFS を Upper 層とする非破壊 Overlay マウント と Lower-ID 照合 | Accepted | 2026-11-18 | [0013-ntfs-overlay-mount-and-lower-id-guard.md](0013-ntfs-overlay-mount-and-lower-id-guard.md) |
 | `ADR-0014` | NTFS Overlay における祖先パス成分のケース正規化 | Accepted | 2026-11-29 | [0014-overlay-ancestor-case-normalization.md](0014-overlay-ancestor-case-normalization.md) |
+| `ADR-0015` | エクステント配置解決の単一レイヤー化と fast-io オプション体系（`--ro` / `--ro-fast-io` / `--no-ro-fast-io`、ADR-0012 を Amends） | Accepted | 2026-12-01 | [0015-extent-resolution-single-layer-and-fast-io-options.md](0015-extent-resolution-single-layer-and-fast-io-options.md) |
 
 ## 新しい ADR を追加する手順
 

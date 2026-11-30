@@ -53,12 +53,12 @@ ZeroExt4\
 │   ├── trace/                            # perfetto_trace.h / .c (Chrome Trace Event JSON)
 │   ├── io/                               # win32_io.h / .c
 │   ├── disk/                             # partition_table, superblock_probe, fsck_lite, disk_scanner
-│   ├── extent/                           # extent_map.h / .c (ダイレクト・エクステント直結I/O)
+│   ├── extent/                           # extent_map.h / .c（エクステント配置解決）、extent_walk.h / .c（共通 B+tree 巡回）
 │   ├── overlay/                          # overlay_vfs (O(1)ハッシュ/Copy-up/Whiteout), overlay_tools (status/diff/validate/export/reset)
 │   ├── vfs/                              # ext4_vfs.h, op_*.c
 │   ├── driver/                           # winfsp_driver.h / .c (Reparse Point symlink 含む)
 │   └── cli/                              # main.c (zeroext4.exe)
-├── tests/                                # test_main.c + 単体・結合テスト群 (6スイート51関数) + bench_direct_io.c
+├── tests/                                # test_main.c + 単体・結合テスト群 (7スイート60関数) + bench_direct_io.c
 └── gui/                                  # ZeroExt4.sln (.NET 10 WPF ZeroExt4.Gui + ZeroExt4.Gui.Tests 12件)
 ```
 
@@ -77,8 +77,8 @@ ZeroExt4\
    - リンク: `zeroext4_core`, `ext2fs`, `dbghelp`
 5. **`zeroext4_tests`（実行ファイル / CTest 登録）**:
    - ソース: `tests/test_*.c`
-   - CTest スイート: `win32_io`, `partition_and_probe`, `vfs_operations`, `winfsp_callbacks`, `extent_and_overlay`, `perfetto_trace`
-6. **`zeroext4_bench`（実行ファイル / Direct I/O ベンチマーク）**:
+   - CTest スイート: `win32_io`, `partition_and_probe`, `vfs_operations`, `winfsp_callbacks`, `extent_and_overlay`, `perfetto_trace`, `cli_options`
+6. **`zeroext4_bench`（実行ファイル / Fast I/O ベンチマーク）**:
    - ソース: `tests/bench_direct_io.c`
    - リンク: `zeroext4_core`, `ext2fs`
 
@@ -210,7 +210,7 @@ typedef struct ext4_vfs_ctx {
 | `op_getattr.c` | `ext4_vfs_stat`, `ext4_vfs_stat_ino`, `ext4_vfs_set_times` | Shared / Exclusive | パス正規化・大小文字フォールバック解決、64bit サイズ、100ns `FILETIME` 相互変換、`FILE_ATTRIBUTE_*`（ドットファイル `HIDDEN`、RO 時 `READONLY`）算出。 |
 | `op_readdir.c` | `ext4_vfs_readdir` | Shared | `ext2fs_dir_iterate2` で各エントリ名と `ext4_stat_t` をコールバック返却。 |
 | `op_open.c` | `ext4_vfs_open`, `ext4_vfs_close_handle` | Shared | `ext4_file_handle_t` 確保・種別・RO 書き込み権限確認。 |
-| `op_read.c` | `ext4_vfs_read`, `ext4_vfs_lower_read`, `ext4_vfs_get_extents` | Direct I/O Hit: ロックレス / Miss・通常: Shared | Lower RO（既定 RO / `--overlay` 時既定有効、`--no-direct-io` で無効化可）では `extent_cache` + `ext4_extent_pread` で物理セクタ直読（RW・`--no-direct-io` 時は `ext2fs_file_read`）。`ctx->overlay` 有効時は `overlay_vfs_read` へ委譲。 |
+| `op_read.c` | `ext4_vfs_read`, `ext4_vfs_lower_read`, `ext4_vfs_get_extents` | RO Fast I/O Hit: ロックレス / Miss・通常: Shared | Lower RO（既定 RO / `--overlay` 時既定有効、`--no-ro-fast-io` で無効化可）では `ext4_extent_extract` の `runs[]` を `ext4_extent_pread` で物理セクタ直読（RW・`--no-ro-fast-io` 時は `ext2fs_file_read`）。`ctx->overlay` 有効時は `overlay_vfs_read` へ委譲。 |
 | `op_write.c` | `ext4_vfs_write` | Exclusive | `write_to_eof` 対応書き込み、エクステント拡張、`mtime`/`ctime` 更新。 |
 | `op_create.c` | `ext4_vfs_create` | Exclusive | 親確認・重複検査・`ext2fs_new_inode`・256B iノード初期化（`EXT4_EXTENTS_FL`）・`ext2fs_link` 登録後に親 iノードを再読込して時刻更新（`ext2fs_expand_dir` 後の上書き防止）。 |
 | `op_mkdir.c` | `ext4_vfs_mkdir`, `ext4_vfs_can_delete` | Exclusive / Shared | `ext2fs_mkdir` によるディレクトリ作成、および `.` と `..` 以外のエントリ不在検証 (`-ENOTEMPTY`)。 |
@@ -225,16 +225,21 @@ typedef struct ext4_vfs_ctx {
 
 ## 6. ダイレクト・エクステント ＆ Overlay 層詳細 (`src/extent/`, `src/overlay/`)
 
-### 6.1 `src/extent/extent_map.h` / `.c`
-- **有効条件**: `enable_direct_io != 0` かつ `lower_read_only != 0`（既定の RO マウントおよび `--overlay` では `--no-direct-io` 未指定時に自動有効、`--rw` 時併用は自動無効化または明示 `--direct-io` 時 `-EINVAL`）。
+### 6.1 `src/extent/extent_map.h` / `.c` ＆ `src/extent/extent_walk.h` / `.c`
+
+- **単一レイヤー化（`ADR-0015`）**: エクステント配置の抽出・解決・読み取りは `src/extent/extent_map.c` の 1 系統に集約し、Read（RO Fast I/O）・Write（`--rw-fast-io`）・`inspect` の 3 経路が同一の `runs[]` 表現を共有する。上流 `libext2fs` の extent B+tree を巡回する低レベル手順（終端判定、次リーフ取得、ブロック scratch バッファ選択、部分ブロックの read-modify-write）は `src/extent/extent_walk.c` の共通ヘルパーとして Read / Write 双方が同一述語・同一実装を使用する。
+- **共通巡回ヘルパー (`extent_walk.h`)**: `ext4_extent_is_end_err`（「以降エクステントなし」の終端分類）、`ext4_extent_find_next_leaf_after`（多段ツリーの次リーフ）、`ext4_extent_fast_io_supported`（fast-io 経路が当該 inode を扱えるかの単一ガード。Read / Write で同一述語を共有）、`ext4_extent_block_buf`（スタック／ヒープ scratch 選択）、`ext4_extent_read_data_blocks` / `ext4_extent_write_data_blocks`（ブロック単位 RMW およびバッチ化）。
+- **有効条件**: `ctx->enable_direct_io != 0`（CLI の `--ro-fast-io`、既定 ON。`--no-ro-fast-io` で無効化可）かつ `ctx->lower_read_only != 0`。既定の RO マウントおよび `--overlay` では自動有効、`--rw` では自動無効、`--rw` と `--ro-fast-io` の明示併用は `-EINVAL`。`--rw --rw-fast-io` は `extent_cache` を経由しない独立経路（下記）。
 - **抽出対象 (`ext4_extent_extract`)**:
   - `EXT4_INLINE_DATA_FL` / 60B 未満 Fast Symlink: `EXT4_STORAGE_INLINE` としてバイト列を保持し、メモリから即返却。
-  - `EXT4_EXTENTS_FL`: `ext2fs_extent_open2` + `EXT2_EXTENT_ROOT` → `EXT2_EXTENT_NEXT_LEAF` で全リーフノードを走査し、連続物理エクステントを統合（`is_uninit` も正確に維持）。
+  - `EXT4_EXTENTS_FL`: `ext2fs_extent_open2` + `EXT2_EXTENT_ROOT` → `ext4_extent_find_next_leaf_after` で全リーフノードを走査し、連続物理エクステントを統合（`is_uninit` も正確に維持）。
   - 従来型間接ブロック: `ext2fs_block_iterate3(..., BLOCK_FLAG_READ_ONLY, ...)` で物理ブロックを結合。
-- **参照・読み取り (`ext4_extent_resolve`, `ext4_extent_pread`)**:
+- **参照・読み取り (`ext4_extent_resolve`, `ext4_extent_pread`, `ext4_extent_pread_cached`)**:
   - 論理オフセットで昇順ソートされた `runs[]` を `O(log N)` 二分探索。スパースホールや `is_uninit` 領域は I/O 発行せず `memset(0)`、実ブロック領域は `win32_io_pread_direct` へ渡す。
+  - `ext4_extent_pread` はブロックキャッシュを経由しない直読（RO Fast I/O のロックレス経路）、`ext4_extent_pread_cached` は同一の区間解決を `win32_io` の 32 シャードブロックキャッシュ経由で行う（`--rw-fast-io` の読み取りフォールバック用）。両者は区間解決ロジックを共有し、ブロックキャッシュを通すかどうかだけを切り替える。
 - **キャッシュ (`ext4_extent_cache_t` ＋ オープンハンドルキャッシュ)**:
   - 16 シャード（各 `SRWLOCK` Shared 参照対応）によるキャッシュ管理に加え、WinFsp 経由のオープンファイルハンドル (`ext4_file_handle_t.cached_extents`) にマップを直接保持することで、2 回目以降の Read におけるキャッシュロック・`ref_count` 操作をゼロ化している。各 `ext4_extent_map_t` は `InterlockedIncrement` / `InterlockedDecrement` による `ref_count` 管理を行い、evict と並列 Read の競合を防止する。
+  - **extent キャッシュの適用範囲**: `extent_cache` への登録は Lower Read-Only 経路（RO / Overlay Lower）に限る。書き込みモードでは extent 配置が更新されるため `--rw-fast-io` は `extent_cache` に登録せず、1 つの読み取りシーケンスに限定したローカルな `runs[]` を使用し、書き込み時に invalidate／再キャッシュしない（`ADR-0015` の extent キャッシュ境界）。
 
 ### 6.2 `src/overlay/overlay_vfs.h` / `.c` & `overlay_tools.h` / `.c`
 - **基本原則 & Lower-ID v2 照合**: `cfg.overlay_upper_dir` 指定時、Lower (`ctx->fs`) は強制的に Read-Only でオープンし、すべての更新系操作は NTFS 上の `upper_dir` に向ける。マウント時に `<upper_dir>\.wh.__ext4_lower_id`（v2 形式: UUID・総ブロック数・ブロックサイズ・GPT PartUUID・パーティション配置・`:cs` フラグ。v1 も後方互換維持）を検査／記録し、異なる Lower ボリュームへの誤流用 (`-EINVAL`)・破損／未知バージョン (`-ENOTSUP`)・未マーカーの非空フォルダ (`-ENOTEMPTY`) をブロックする。
@@ -244,7 +249,7 @@ typedef struct ext4_vfs_ctx {
 - **O(1) ハッシュマップ & iノード安定性 (`overlay_assign_ino` / `overlay_lookup_ino`)**:
   - Lower に由来するエントリには Lower の `ext2_ino_t` を引き継ぎ、Upper 新規作成エントリにはパスハッシュ由来の決定論的合成 `ext2_ino_t`（`0x80000000U+`）を割り当て、動的リサイズ可能な `ino_buckets` / `path_buckets` 双方向ハッシュテーブル（Shared ロック高速パス付き `O(1)` 検索）で管理（`rename` 時も `ino` を不変に保ちつつ配下パスを一括更新）。
 - **Copy-up (`ensure_upper_copy`) & マージ列挙 (`overlay_vfs_readdir`) & 管理ツール (`overlay_tools.c`)**:
-  - Lower のみ存在するファイルへの `writable` オープン・`write`・`truncate`・`set_times`・`rename` 時に一時ファイル経由で Upper へ原子的コピーアップ（`ext4_vfs_lower_read` により Direct Extent 経由で高速転送。ディレクトリ rename の事前サイズ計測・NTFS 空き容量検査・失敗時ロールバック付き）。
+  - Lower のみ存在するファイルへの `writable` オープン・`write`・`truncate`・`set_times`・`rename` 時に一時ファイル経由で Upper へ原子的コピーアップ（`ext4_vfs_lower_read` により RO Fast I/O 経由で高速転送。ディレクトリ rename の事前サイズ計測・NTFS 空き容量検査・失敗時ロールバック付き）。
   - `readdir` は Upper と Lower をハッシュ索引 (`ov_name_list_t`) で重複排除・ホワイトアウトフィルタ付きで統合し、`.wh.*` マーカーを透過的に隠蔽する。`overlay_tools.c` はオフライン `status` / `diff` / `validate` / `export` (POSIX USTAR `.tar` + `manifest.json`) / `reset` を提供する。
 
 ---

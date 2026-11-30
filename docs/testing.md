@@ -12,7 +12,7 @@
 Windows 10 / 11 x64 環境（Visual Studio 2022 + Python 3.x + 任意で `.NET 10 SDK`）で以下を実行します（**WinFsp SDK はビルド・自動テスト実行時には不要**で、[winfsp.h](../third_party/winfsp/include/winfsp/winfsp.h) と `winfsp_driver_create_test_fs()` によるインプロセス検証に対応しています）：
 
 ```powershell
-# 1. コア C11 ビルド + CTest 6 スイート + GUI ビルド + GUI 自動テスト 12 件 + --self-test
+# 1. コア C11 ビルド + CTest 7 スイート + GUI ビルド + GUI 自動テスト 12 件 + --self-test
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_test.ps1
 
 # 2. C/CMake/CTest のみ（-SkipGui）
@@ -169,7 +169,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_sanitizers.ps1 -Mode anal
 
 | チェック種別 | CMake オプション / ツール | 検出対象 | 補足 |
 | :--- | :--- | :--- | :--- |
-| **AddressSanitizer (ASan)** | `-DZEROEXT4_ENABLE_ASAN=ON`<br>(`RelWithDebInfo` + `/fsanitize=address`) | ヒープ・スタック・グローバル境界外読み書き、Use-After-Free、二重解放 | `test_concurrent_rw_and_dentry_invalidation_stress` 等のマルチスレッドストレスを含む CTest 全 6 スイートを実行。 |
+| **AddressSanitizer (ASan)** | `-DZEROEXT4_ENABLE_ASAN=ON`<br>(`RelWithDebInfo` + `/fsanitize=address`) | ヒープ・スタック・グローバル境界外読み書き、Use-After-Free、二重解放 | `test_concurrent_rw_and_dentry_invalidation_stress` 等のマルチスレッドストレスを含む CTest 全 7 スイートを実行。 |
 | **メモリリーク検出** | `-DZEROEXT4_ENABLE_LEAK_CHECK=ON`<br>(`Debug` + `_CrtMemCheckpoint` / `_CrtMemDifference`) | テスト終了時に未解放のヒープブロック（1 バイト単位） | Windows MSVC 環境の ASan は LeakSanitizer 非対応のため、Debug CRT ヒープスナップショット比較でリーク時に CTest を失敗させます。 |
 | **静的コード解析** | `-DZEROEXT4_ENABLE_ANALYZE=ON`<br>(`cl.exe /analyze`) | NULL 逆参照、バッファ範囲外アクセス、未初期化変数、リソース・ロック不整合 | 自前 C ソース（`src/`・`tests/`）に対してビルド時に静的解析を実行します。 |
 

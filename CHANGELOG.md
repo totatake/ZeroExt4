@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deprecated
 - `--direct-io` and `--no-direct-io` are now compatibility aliases of `--ro-fast-io` / `--no-ro-fast-io`. They remain accepted and print a deprecation warning on stderr; they will be removed in a future major release.
 
+### Documentation
+- Added [ADR-0015](docs/adr/0015-extent-resolution-single-layer-and-fast-io-options.md) recording the extent-resolution single-layer consolidation and the `--ro` / `--rw` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io` option scheme, and amended [ADR-0012](docs/adr/0012-lockless-direct-extent-io-ro-overlay-default.md) accordingly.
+- Synchronized the "RO Fast I/O" wording across `docs/architecture.md`, `docs/design/detailed-design.md`, `docs/roadmap.md`, `docs/testing.md`, `docs/overview.md` and the performance / comparison / trace reports, and added post-consolidation same-host A/B benchmark tables to [performance-evaluation.md](docs/reports/performance-evaluation.md).
+
 ## [0.11.2] - 2026-11-29
 
 ### Fixed

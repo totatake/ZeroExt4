@@ -17,7 +17,7 @@
 | **設計の主軸・得意領域** | **汎用・直接 RW ユーティリティ指向**（直接 RW 時の POSIX 継承・ACL・ジャーナル保護重視） | **RO / 非破壊 `--overlay` 特化**（大容量高速読取・`mmap`・非破壊性重視） | 用途に応じた設計焦点の違い（`ZeroExt4 --rw` の制約は後述） |
 | **ext4 バックエンド** | `lwext4` 独自フォーク（`modern-ext4` 等を手動パッチ追加） | **本家 `e2fsprogs` `1.47.4` (`libext2fs`)**＋`compat/` Zero-Patch 分離 | 最新 ext4 機能互換・安全性・上流追従性（[ADR-0003](../adr/0003-upstream-libext2fs-over-lwext4.md)） |
 | **WinFsp キャッシュ設定 (`FileInfoTimeout`)** | **常に `1000 ms` 固定** | **RO 時既定 `INFINITE` (`-1`)**（RW/Overlay 時は `1000 ms`） | Warm 読込で NT Cache Manager (`CcCopyRead` / `Mm`) が有効になりユーザー空間往復を 99.3% 削減 |
-| **WinFsp ディスパッチ並列度** | **`StartDispatcher(fs_, 1)`＋単一 `global_ext4_mutex`** | **`StartDispatcher(mh->fs, 0)`（多スレッド）＋ロックレス Direct I/O** | RO / `--overlay` 時の並列読み取りが直列化されず 8 スレッドで実効スケール |
+| **WinFsp ディスパッチ並列度** | **`StartDispatcher(fs_, 1)`＋単一 `global_ext4_mutex`** | **`StartDispatcher(mh->fs, 0)`（多スレッド）＋ロックレス RO Fast I/O** | RO / `--overlay` 時の並列読み取りが直列化されず 8 スレッドで実効スケール |
 | **Cold / 物理ディスク I/O 経路** | コールバック毎の `ext4_fopen/fseek/fread/fclose`＋512B 単位・同期 `ReadFile`（`FILE_FLAG_OVERLAPPED` なし）＋都度 `_aligned_malloc`/`memcpy` | **オープンハンドル保持 `cached_extents` `O(log N)` 二分探索＋`FILE_FLAG_OVERLAPPED`＋FLS イベント再利用で最大 1 MB 一括直読** | NVMe Queue Depth > 1 を解放し、システムコール／ヒープ確保／ロック競合を排除 |
 | **ブロックキャッシュ構成** | `lwext4` 内部のブロックキャッシュを利用（単一ミューテックス下） | **32 シャード（64B 整列）`SRWLOCK` Shared 参照＋CLOCK インプレース置換** | 8 スレッド並列時でもキャッシュ競合・ロック内 `malloc`/`free` ゼロ |
 | **メタデータ・ディレクトリ探索** | `FillFileInfo` 内で 1 件ごとに開いて 5〜6 種の `ext4_*_get` 再探索＋`OnGetSecurityByName` で毎回 SDDL 変換、`GetDirInfoByName` 未実装 | **16 シャード正/負 Dentry キャッシュ**＋**単一パス Open/Write Stat**＋**`FspGetDirInfoByName` (`PassQueryDirectoryFileName=1`)**＋**早期 `Marker` スキップ** | Explorer 走査・`desktop.ini` 等の負のルックアップを 11.97x〜27.62x 高速化 |
@@ -66,7 +66,7 @@ flowchart LR
   - つまり、複数ドライブを同時マウントしていても、また複数アプリケーションやマルチスレッドが並列 `ReadFile` を発行しても、ユーザー空間内では **並列度 1（完全直列実行）** になる。
 - **`ZeroExt4`**:
   - [winfsp_driver.c](../../src/driver/winfsp_driver.c#L1213) で `StartDispatcher(mh->fs, 0)`（WinFsp 既定のマルチスレッドディスパッチャ）を起動する。
-  - Read-Only および `--overlay` 下位層の読み取り（既定 Direct Extent I/O ON）では、[op_read.c](../../src/vfs/op_read.c#L97-L125) と [extent_map.c](../../src/extent/extent_map.c#L321-L384) が開いたハンドル内の `cached_extents`（初回のみ 16 シャード `extent_cache` を参照）に対して **VFS ロック（`ctx->rwlock` / `ctx->fs_lock`）もブロックキャッシュロックも一切取得せず** `ext4_extent_pread()` → `win32_io_pread_direct()` を並列実行する。
+  - Read-Only および `--overlay` 下位層の読み取り（既定 RO Fast I/O ＝ Direct Extent I/O ON）では、[op_read.c](../../src/vfs/op_read.c) と [extent_map.c](../../src/extent/extent_map.c) が開いたハンドル内の `cached_extents`（初回のみ 16 シャード `extent_cache` を参照）に対して **VFS ロック（`ctx->rwlock` / `ctx->fs_lock`）もブロックキャッシュロックも一切取得せず** `ext4_extent_pread()` → `win32_io_pread_direct()` を並列実行する。
   - その結果、VFS インプロセス 8 スレッド計測でも直列化を起こさず **`30,573.7 MB/s`（`489,180 IOPS`）** までスケールしている（[性能評価レポート §2.2](performance-evaluation.md#22-vfs-単体層インプロセス測定zeroext4_benchexe2026-11-28-再計測)）。
 
 ### 2.3 Cold / 物理ディスク I/O パス（毎回 Open/Seek/Malloc 同期 I/O vs Extent 二分探索＋`OVERLAPPED` 一括直読）
@@ -79,7 +79,7 @@ Cold 状態（キャッシュ未ヒット、あるいは `FILE_FLAG_NO_BUFFERING
 2. **ブロックデバイス I/O 層（同期 I/O・512B 粒度・毎回ヒープ確保 vs `FILE_FLAG_OVERLAPPED`＋FLS＋ゼロコピー）**:
    - `Ext4Windows` のパーティション経路（`Ext4Windows/src/blockdev_partition.cpp` L28, L72-L74, L102-L148）は `BLOCK_SIZE = 512` かつ `FILE_FLAG_NO_BUFFERING`（`FILE_FLAG_OVERLAPPED` **未指定**）でハンドルを開き、`part_bread` のたびに **`SetFilePointerEx` → `_aligned_malloc` → 同期 `ReadFile` → `memcpy` → `_aligned_free`** を実行している。またイメージファイル経路（`Ext4Windows/src/blockdev_file.cpp` L64-L77）も CRT の `_fseeki64` + `fread` による同期 512B 単位 I/O である。
    - Windows カーネルは `FILE_FLAG_OVERLAPPED` なしのハンドルへの I/O を `FileObject->Lock` で直列化するため NVMe の Queue Depth > 1 を活かせず、さらに `part_bread` 1 回ごとの CRT ヒープ確保／解放が負荷になる。
-   - 対して `ZeroExt4` の [win32_io.c](../../src/io/win32_io.c#L729-L745) はすべてのストレージハンドルを **`FILE_FLAG_OVERLAPPED`＋`FILE_SKIP_SET_EVENT_ON_HANDLE`** で開き、FLS（`FlsAlloc`）にキャッシュしたスレッド固有イベントを再利用して非同期並列 `ReadFile` を発行する。`win32_io_pread_direct()`（[win32_io.c](../../src/io/win32_io.c#L994-L1008)）はアライン適合時にゼロコピー直読し、キャッシュ層自体も **32 シャード（64B キャッシュライン整列）＋`SRWLOCK` Shared 参照＋CLOCK インプレース置換**（ロック内 `malloc`/`free` ゼロ）で保護されている。これにより同一 NVMe SSD 上の Cold 実 SSD 読込でも **`1,386.2 MB/s`**（`WSL2 9P` 比 `10.89x`、`--no-direct-io` 比 `20.00x`）を達成している。
+   - 対して `ZeroExt4` の [win32_io.c](../../src/io/win32_io.c#L729-L745) はすべてのストレージハンドルを **`FILE_FLAG_OVERLAPPED`＋`FILE_SKIP_SET_EVENT_ON_HANDLE`** で開き、FLS（`FlsAlloc`）にキャッシュしたスレッド固有イベントを再利用して非同期並列 `ReadFile` を発行する。`win32_io_pread_direct()`（[win32_io.c](../../src/io/win32_io.c#L994-L1008)）はアライン適合時にゼロコピー直読し、キャッシュ層自体も **32 シャード（64B キャッシュライン整列）＋`SRWLOCK` Shared 参照＋CLOCK インプレース置換**（ロック内 `malloc`/`free` ゼロ）で保護されている。これにより同一 NVMe SSD 上の Cold 実 SSD 読込でも **`1,386.2 MB/s`**（`WSL2 9P` 比 `10.89x`、`--no-ro-fast-io` 比 `20.00x`）を達成している。
 
 ### 2.4 メタデータ探索・ディレクトリ列挙（1 ファイル 6〜7 回再探索 vs Dentry キャッシュ＋単一パス Stat＋`GetDirInfoByName`）
 
@@ -102,7 +102,7 @@ Cold 状態（キャッシュ未ヒット、あるいは `FILE_FLAG_NO_BUFFERING
 
 > [!NOTE]
 > **`ZeroExt4` の `--rw` モードにおける位置づけとトレードオフ**:
-> `ZeroExt4` も `--rw` による直接 Read-Write マウントに対応していますが、RO 専用の `FileInfoTimeout = INFINITE` および Direct Extent I/O（`extent_cache` 経由のロックレス直読）は整合性保護のため `--rw` では無効（`--rw --direct-io` 併用は `-EINVAL` で拒否）となっています。`v0.10.1` 以降、既定の `--rw` は安全性最優先で上流 `e2fsprogs` (`ext2fs_file_read`/`write`) 準拠としており、必要に応じてオプトインの `--rw --rw-fast-io` を併用することでバッチ連続エクステント書込・`fs_lock` 外並列一括読込（VFS RW 書込最大 **`3,714.0 MB/s`**・8T 読込 **`29.6 GB/s`**）を利用できます（[性能評価レポート §2.2・§2.3](performance-evaluation.md#23-同一-nvme-ssd-5-方式比較windows-native-ntfs--zeroext4--wsl---mount---vhd)）。
+> `ZeroExt4` も `--rw` による直接 Read-Write マウントに対応していますが、RO 専用の `FileInfoTimeout = INFINITE` および RO Fast I/O（`extent_cache` 経由のロックレス直読）は整合性保護のため `--rw` では無効（`--rw --ro-fast-io` 併用は `-EINVAL` で拒否）となっています。`v0.10.1` 以降、既定の `--rw` は安全性最優先で上流 `e2fsprogs` (`ext2fs_file_read`/`write`) 準拠としており、必要に応じてオプトインの `--rw --rw-fast-io` を併用することでバッチ連続エクステント書込・`fs_lock` 外並列一括読込（VFS RW 書込最大 **`3,714.0 MB/s`**・8T 読込 **`29.6 GB/s`**）を利用できます（[性能評価レポート §2.2・§2.3](performance-evaluation.md#23-同一-nvme-ssd-5-方式比較windows-native-ntfs--zeroext4--wsl---mount---vhd)）。
 > それでも Linux 側を一切変更したくない用途では `--overlay` を第一推奨とし、`--rw` は直接書込・保守用途として提供する棲み分けです。
 
 ---
@@ -117,7 +117,7 @@ Cold 状態（キャッシュ未ヒット、あるいは `FILE_FLAG_NO_BUFFERING
 ### 3.2 非破壊運用と安全保護モデル
 
 - **`ZeroExt4`（RO / 非破壊 `--overlay` 中心の安全モデル）**:
-  - **非破壊 NTFS Overlay (`--overlay`)** により、Lower 側の ext4 ボリュームを `GENERIC_READ`＋Direct I/O で 1 バイトも書き換えずに維持したまま、Windows 側の設定変更やキャッシュ生成だけを NTFS フォルダへ逃がせる。`.wh.__ext4_lower_id`（＋`--case-sensitive` 時の `:cs` サフィックス）により別ボリューム／別モードへの誤流用も防止する（[ADR-0013](../adr/0013-ntfs-overlay-mount-and-lower-id-guard.md)）。
+  - **非破壊 NTFS Overlay (`--overlay`)** により、Lower 側の ext4 ボリュームを `GENERIC_READ`＋RO Fast I/O で 1 バイトも書き換えずに維持したまま、Windows 側の設定変更やキャッシュ生成だけを NTFS フォルダへ逃がせる。`.wh.__ext4_lower_id`（＋`--case-sensitive` 時の `:cs` サフィックス）により別ボリューム／別モードへの誤流用も防止する（[ADR-0013](../adr/0013-ntfs-overlay-mount-and-lower-id-guard.md)）。
   - **多層ガード**: `win32_io` のパーティション境界クランプ、JBD2 Dirty Journal 検出時の `--rw` 自動拒否／`--ro-fallback`（Windows 上でのジャーナル再生や FS 修復は非目標とし、安全側に倒す設計。[ADR-0008](../adr/0008-dirty-journal-safety-guard.md)）、および `unmount` / GUI 残留解除時の `QueryDosDeviceW`・`GetVolumeInformationW` ターゲット所有者チェックを備える。
 - **`Ext4Windows`（直接 RW 運用の実用性とプリフライト保護）**:
   - Overlay 機能はなく、読み取り専用または直接 Read-Write 方式を採る。RW マウント時には事前 RO プローブで `last_orphan` / `ORPHAN_PRESENT` と未対応 `ro_features`（`EXT4W_STATUS_UNSUPPORTED_RW_FEATURE`）を検査し、空の orphan ファイルのみフラグ消去した上で `ext4_recover()` + `ext4_journal_start()` を有効化して直接書込を行う実用的なプリフライト機構を実装している。
@@ -149,7 +149,7 @@ Cold 状態（キャッシュ未ヒット、あるいは `FILE_FLAG_NO_BUFFERING
 
 | 利用シナリオ | 適したツール | 主な理由 |
 | :--- | :---: | :--- |
-| **巨大 AI モデル（GGUF / Safetensors）・ML データセットの高速共有 / `mmap` / 大容量読取** | **`ZeroExt4`** | `FileInfoTimeout = INFINITE` (10.7 GB/s)、`FILE_FLAG_OVERLAPPED`＋Direct Extent 直読 (1.51 GB/s)、マルチスレッド並列、Dentry キャッシュにより高いスループットと低レイテンシを発揮 |
-| **デュアルブート Linux 環境や `.img` を 1 バイトも壊さず Windows アプリから設定・出力を書きたい** | **`ZeroExt4` (`--overlay`)** | Lower ext4 を厳密 RO＋Direct I/O に保ったまま NTFS 上へ差分保存でき、`.wh.__ext4_lower_id` で誤適用も防止 |
+| **巨大 AI モデル（GGUF / Safetensors）・ML データセットの高速共有 / `mmap` / 大容量読取** | **`ZeroExt4`** | `FileInfoTimeout = INFINITE` (10.7 GB/s)、`FILE_FLAG_OVERLAPPED`＋RO Fast I/O 直読 (1.51 GB/s)、マルチスレッド並列、Dentry キャッシュにより高いスループットと低レイテンシを発揮 |
+| **デュアルブート Linux 環境や `.img` を 1 バイトも壊さず Windows アプリから設定・出力を書きたい** | **`ZeroExt4` (`--overlay`)** | Lower ext4 を厳密 RO＋RO Fast I/O に保ったまま NTFS 上へ差分保存でき、`.wh.__ext4_lower_id` で誤適用も防止 |
 | **最新 `e2fsprogs` 互換性・サイズ上限なしの厳密解析・オフライン CLI / 性能解析 (`--trace`)** | **`ZeroExt4`** | 本家 `e2fsprogs 1.47.4` 採用、`mkfs`/`inspect`/`extents`/`ls`/`cat` オフラインコマンド、Perfetto トレース内蔵 |
-| **ext4 パーティション／`.img` へ直接 RW 書込しつつ、Linux 側の親 UID/GID 継承やジャーナル付き書込、GUI インストーラを重視** | **`Ext4Windows`** | 直接 RW 時の親 UID/GID/mode 自動継承、POSIX→Windows ACL 変換、`lwext4` トランザクション／ジャーナル再生、単一インストーラ配布が標準搭載（`ZeroExt4 --rw` は Direct I/O・`INFINITE` キャッシュが効かず、Linux パーミッション維持より安全検証優先） |
+| **ext4 パーティション／`.img` へ直接 RW 書込しつつ、Linux 側の親 UID/GID 継承やジャーナル付き書込、GUI インストーラを重視** | **`Ext4Windows`** | 直接 RW 時の親 UID/GID/mode 自動継承、POSIX→Windows ACL 変換、`lwext4` トランザクション／ジャーナル再生、単一インストーラ配布が標準搭載（`ZeroExt4 --rw` は RO Fast I/O・`INFINITE` キャッシュが効かず、Linux パーミッション維持より安全検証優先） |

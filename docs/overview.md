@@ -97,7 +97,7 @@ sequenceDiagram
 1. **Hot / Warm バイパス（[winfsp_driver.c](../src/driver/winfsp_driver.c#L880-L885)）**:
    Read-Only マウント時に WinFsp の `FileInfoTimeout` 既定値を `(UINT32)-1` (`INFINITE`) に設定し、Windows NT カーネルの Cache Manager (`CcCopyRead`) / Memory Manager (`Mm`) と完全に協調させます。これにより 2 回目以降の読取では `FspRead` コールバック呼び出し自体が **99.3% 削減**（64 MB 計測時 `17,736` → `131` 回）され、`ZeroExt4` は **`10,535.7 MB/s`**（`Native NTFS` `10,263.5 MB/s` の `1.03x`、`4KB Rnd` も `1,007.9 MB/s` で `1.07x`）を達成します。
 2. **Cold / Unbuffered バイパス（[extent_map.c](../src/extent/extent_map.c), [op_read.c](../src/vfs/op_read.c)）**:
-   RO / `--overlay` 時の初回アクセスでは `ext2fs_file_read` の 4 KB 分割＋CRC/ブロックキャッシュ経路をバイパスし、`ext4_file_handle_t` に保持したエクステント配列へ `O(log N)` 二分探索を行い、`win32_io_pread_direct` で最大 1 MB（あるいは 64 MiB）単位の連続範囲を一括読み出しします。これにより同一 SSD の実物理ディスク直読でも **`1,386.2 MB/s`**（`--no-direct-io` `69.3 MB/s` の **20.0 倍**、`WSL2 9P` の **10.89 倍**）に達します（`v0.10.1` 以降、既定の `--rw` / `--no-direct-io` は安全性のため上流 `e2fsprogs` 準拠を維持し、`--rw --rw-fast-io` オプトイン時に同様のバッチ連続エクステント I/O を有効化します）。
+   RO / `--overlay` 時の初回アクセスでは `ext2fs_file_read` の 4 KB 分割＋CRC/ブロックキャッシュ経路をバイパスし、`ext4_file_handle_t` に保持したエクステント配列へ `O(log N)` 二分探索を行い、`win32_io_pread_direct` で最大 1 MB（あるいは 64 MiB）単位の連続範囲を一括読み出しします。これにより同一 SSD の実物理ディスク直読でも **`1,386.2 MB/s`**（`--no-ro-fast-io` `69.3 MB/s` の **20.0 倍**、`WSL2 9P` の **10.89 倍**）に達します（`v0.10.1` 以降、既定の `--rw` / `--no-ro-fast-io` は安全性のため上流 `e2fsprogs` 準拠を維持し、`--rw --rw-fast-io` オプトイン時に同様のバッチ連続エクステント I/O を有効化します）。
 
 ---
 
@@ -125,7 +125,7 @@ Windows の Win32 API では、`FILE_FLAG_OVERLAPPED` なしで開いた同一 `
 ### 2.4 ext4 を 1 バイトも書き換えない「非破壊 NTFS Overlay」と多層セーフティ
 Linux デュアルブート環境や組込みイメージを Windows から扱う際、最も怖いのは「誤って Linux 側の環境を壊すこと」です。
 
-- **非破壊 Overlay マウント (`--overlay`)**: [overlay_vfs.c](../src/overlay/overlay_vfs.c) が Lower 側の ext4 を厳密 Read-Only + Direct I/O で保護しつつ、書き込み・新規作成・削除（ホワイトアウト `.wh.*`）だけを指定した Windows NTFS フォルダ（Upperdir）へ透過的に逃がします。さらに `.wh.__ext4_lower_id` に Lower ボリュームの UUID とパーティションオフセット署名を記録し、**別のディスク／イメージに対する誤 Upperdir 流用をマウント時点で自動検知・遮断**します。
+- **非破壊 Overlay マウント (`--overlay`)**: [overlay_vfs.c](../src/overlay/overlay_vfs.c) が Lower 側の ext4 を厳密 Read-Only + RO Fast I/O で保護しつつ、書き込み・新規作成・削除（ホワイトアウト `.wh.*`）だけを指定した Windows NTFS フォルダ（Upperdir）へ透過的に逃がします。さらに `.wh.__ext4_lower_id` に Lower ボリュームの UUID とパーティションオフセット署名を記録し、**別のディスク／イメージに対する誤 Upperdir 流用をマウント時点で自動検知・遮断**します。
 - **Dirty Journal 安全保護＆物理パーティション境界ガード**: JBD2 ジャーナル検査により未再生ジャーナルが残るボリュームへの不用意な RW マウントを拒否（または安全に RO 自動フォールバック）し、`win32_io.c` が GPT / MBR / EBR の開始オフセット＋サイズで I/O 範囲を物理クランプして隣接パーティションへの誤書込を構造的に防止します。
 
 ---
@@ -146,7 +146,7 @@ Linux デュアルブート環境や組込みイメージを Windows から扱�
   - Windows 側のツール（例：ComfyUI やインデックス作成ツール）がモデルと同じフォルダへ設定・ログ・サムネイルを書き込もうとしても、**`--overlay` モード**を使えば Linux 側の ext4 パーティションには一切触れず Windows NTFS 側だけに差分を逃がせます。
 - **推奨コマンド例**:
   ```powershell
-  # モデル共有 (Read-Only + Direct I/O + NT Cache、最も安全・高速)
+  # モデル共有 (Read-Only + RO Fast I/O + NT Cache、最も安全・高速)
   zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 3 --mountpoint L:
 
   # ComfyUI 等でモデルディレクトリ配下へログやキャッシュ書込も必要な場合 (非破壊 Overlay)

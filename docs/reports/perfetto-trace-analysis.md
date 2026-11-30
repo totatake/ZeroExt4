@@ -154,7 +154,7 @@ Priority 1 で `ReadFile` 待ちが解消すると、これまで `ReadFile` の
 
 ---
 
-### 3.4 Priority 4：標準経路（`--no-direct-io` / `--rw`）の I/O 分割と冗長更新の解消
+### 3.4 Priority 4：標準経路（`--no-ro-fast-io` / `--rw`、当時は `--no-direct-io`）の I/O 分割と冗長更新の解消
 
 **トレースから見た定量差（`/model.gguf` vs `/frag.bin`）**
 - 連続ファイル `/model.gguf`（`runs=1`）と断片化ファイル `/frag.bin`（`runs=65`, depth 1 extent tree）を `M0_8T_Rnd_4KB` で比較すると：
