@@ -8,17 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define STD_READ_BATCH_RUNS   64U
-#define STD_READ_MAX_RUN_SIZE (4U * 1024U * 1024U)
-
-typedef struct std_read_run {
-    uint64_t pblk;
-    uint32_t dst_off;
-    uint32_t blk_off;
-    uint32_t byte_len;
-    int      is_hole;
-} std_read_run_t;
-
 static int ext4_vfs_standard_read_fallback_locked(ext4_vfs_ctx_t *ctx, ext2_ino_t ino,
                                                   void *buf, uint64_t offset,
                                                   uint32_t length, uint32_t *out_read) {
@@ -71,19 +60,17 @@ static int ext4_vfs_e2fsprogs_read(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, void *bu
     return rc;
 }
 
+/* --rw-fast-io read path (Option B + Option C').
+ * Layout resolution is delegated to the shared extent layer: one ext4_extent_extract() pass
+ * builds an ext4_extent_map_t that lives only for this read sequence, and the shared run loop
+ * in ext4_extent_pread_cached() performs the I/O outside fs_lock. */
 static int ext4_vfs_standard_read_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, void *buf,
                                           uint64_t offset, uint32_t length, uint32_t *out_read) {
     struct ext2_inode inode;
+    ext4_extent_map_t *map = NULL;
     errcode_t retval;
     uint64_t file_size;
-    uint64_t cur_pos;
-    uint64_t end_pos;
     uint32_t want;
-    uint32_t bsz;
-    io_channel io;
-    uint8_t stack_blk[4096];
-    uint8_t *heap_blk = NULL;
-    uint8_t *blk_buf;
     int rc = 0;
     int fs_locked = 0;
     uint64_t t_vfs = ztrace_is_enabled() ? ztrace_now_qpc() : 0;
@@ -126,166 +113,27 @@ static int ext4_vfs_standard_read_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, v
         goto out;
     }
 
-    bsz = (uint32_t)ctx->fs->blocksize;
-    io = ctx->fs->io;
-    retval = ext4_extent_block_buf(bsz, stack_blk, sizeof(stack_blk), &heap_blk, &blk_buf);
+    /* Option B: one extent-tree pass under fs_lock builds the layout map.
+     * Option C': the map lives only for this read sequence and is never registered in
+     * the shared extent cache, so no write-side invalidation wiring is required. */
+    retval = ext4_extent_extract(ctx->fs, ino, &map);
+    LeaveCriticalSection(&ctx->fs_lock);
+    fs_locked = 0;
     if (retval != 0) {
-        rc = ext4_errcode_to_errno(retval);
+        rc = (int)retval; /* ext4_extent_extract() already returns errno-space values */
         goto out;
     }
 
-    cur_pos = offset;
-    end_pos = offset + (uint64_t)want;
-
-    while (cur_pos < end_pos) {
-        std_read_run_t runs[STD_READ_BATCH_RUNS];
-        uint32_t run_count = 0;
-        ext2_extent_handle_t ehandle = NULL;
-
-        if (!fs_locked) {
-            EnterCriticalSection(&ctx->fs_lock);
-            fs_locked = 1;
-        }
-
-        retval = ext2fs_extent_open2(ctx->fs, ino, &inode, &ehandle);
-        if (retval != 0) {
-            rc = ext4_errcode_to_errno(retval);
-            goto out;
-        }
-
-        while (cur_pos < end_pos && run_count < STD_READ_BATCH_RUNS) {
-            blk64_t lblk = cur_pos / bsz;
-            uint32_t in_blk = (uint32_t)(cur_pos % bsz);
-            uint64_t rem = end_pos - cur_pos;
-            uint64_t pblk = 0;
-            uint32_t take = 0;
-            int is_hole = 0;
-            struct ext2fs_extent ext;
-
-            retval = ext2fs_extent_goto(ehandle, lblk);
-            if (retval == 0) {
-                retval = ext2fs_extent_get(ehandle, EXT2_EXTENT_CURRENT, &ext);
-                if (retval != 0) {
-                    ext2fs_extent_free(ehandle);
-                    rc = ext4_errcode_to_errno(retval);
-                    goto out;
-                }
-                {
-                    blk64_t off_in_ext = lblk - ext.e_lblk;
-                    blk64_t avail_blks = (blk64_t)ext.e_len - off_in_ext;
-                    uint64_t max_bytes = avail_blks * (uint64_t)bsz - (uint64_t)in_blk;
-                    /* Bound batch size to STD_READ_MAX_RUN_SIZE (4 MiB) to prevent uint32_t truncation */
-                    uint64_t cap_bytes = (uint64_t)STD_READ_MAX_RUN_SIZE - (uint64_t)in_blk;
-                    uint64_t take64 = (rem < max_bytes) ? rem : max_bytes;
-                    if (take64 > cap_bytes) take64 = cap_bytes;
-                    take = (uint32_t)take64;
-                    if (ext.e_flags & EXT2_EXTENT_FLAGS_UNINIT) {
-                        is_hole = 1;
-                        pblk = 0;
-                    } else {
-                        is_hole = 0;
-                        pblk = ext.e_pblk + off_in_ext;
-                    }
-                }
-            } else if (retval == EXT2_ET_EXTENT_NOT_FOUND) {
-                uint64_t hole_bytes = rem;
-                retval = ext2fs_extent_get(ehandle, EXT2_EXTENT_CURRENT, &ext);
-                if (retval == EXT2_ET_NO_CURRENT_NODE) {
-                    /* Empty extent tree: rest of range is hole */
-                } else if (retval != 0) {
-                    ext2fs_extent_free(ehandle);
-                    rc = ext4_errcode_to_errno(retval);
-                    goto out;
-                } else if (ext.e_lblk > lblk) {
-                    blk64_t hole_blks = ext.e_lblk - lblk;
-                    hole_bytes = hole_blks * (uint64_t)bsz - (uint64_t)in_blk;
-                } else {
-                    struct ext2fs_extent next_ext;
-                    retval = ext4_extent_find_next_leaf_after(ehandle, &next_ext);
-                    if (retval == 0 && next_ext.e_lblk > lblk) {
-                        blk64_t hole_blks = next_ext.e_lblk - lblk;
-                        hole_bytes = hole_blks * (uint64_t)bsz - (uint64_t)in_blk;
-                    } else if (retval != 0 && !ext4_extent_is_end_err(retval)) {
-                        ext2fs_extent_free(ehandle);
-                        rc = ext4_errcode_to_errno(retval);
-                        goto out;
-                    }
-                }
-                {
-                    /* Bound batch size to STD_READ_MAX_RUN_SIZE (4 MiB) to prevent uint32_t truncation */
-                    uint64_t take64 = (rem < hole_bytes) ? rem : hole_bytes;
-                    if (take64 > STD_READ_MAX_RUN_SIZE) take64 = STD_READ_MAX_RUN_SIZE;
-                    take = (uint32_t)take64;
-                    is_hole = 1;
-                    pblk = 0;
-                }
-            } else {
-                ext2fs_extent_free(ehandle);
-                rc = ext4_errcode_to_errno(retval);
-                goto out;
-            }
-
-            if (take == 0) break;
-
-            /* Merge adjacent contiguous runs when aligned to block boundary */
-            if (run_count > 0) {
-                std_read_run_t *prev = &runs[run_count - 1];
-                uint32_t prev_end_in_blk = prev->blk_off + prev->byte_len;
-                if ((prev_end_in_blk % bsz) == 0 && in_blk == 0 &&
-                    prev->is_hole == is_hole &&
-                    prev->byte_len + take <= STD_READ_MAX_RUN_SIZE &&
-                    (is_hole || prev->pblk + (blk64_t)(prev_end_in_blk / bsz) == pblk)) {
-                    prev->byte_len += take;
-                    cur_pos += take;
-                    continue;
-                }
-            }
-
-            runs[run_count].pblk = pblk;
-            runs[run_count].dst_off = (uint32_t)(cur_pos - offset);
-            runs[run_count].blk_off = in_blk;
-            runs[run_count].byte_len = take;
-            runs[run_count].is_hole = is_hole;
-            run_count++;
-            cur_pos += take;
-        }
-
-        ext2fs_extent_free(ehandle);
-        LeaveCriticalSection(&ctx->fs_lock);
-        fs_locked = 0;
-
-        /* Execute I/O concurrently across threads outside fs_lock */
-        for (uint32_t r = 0; r < run_count; r++) {
-            const std_read_run_t *run = &runs[r];
-            uint8_t *dst = (uint8_t *)buf + run->dst_off;
-            uint32_t rem_r = run->byte_len;
-            uint32_t off_in_blk = run->blk_off;
-            blk64_t cur_pblk = run->pblk;
-
-            if (run->is_hole) {
-                memset(dst, 0, rem_r);
-                continue;
-            }
-
-            retval = ext4_extent_read_data_blocks(io, bsz, cur_pblk, dst, off_in_blk, rem_r, blk_buf);
-            if (retval != 0) {
-                rc = ext4_errcode_to_errno(retval);
-                goto out;
-            }
-        }
-
-        if (run_count == 0) break;
-    }
-
-    *out_read = (uint32_t)(cur_pos - offset);
-    rc = 0;
+    /* I/O runs outside fs_lock and through io_channel_read_blk64(), so the win32_io
+     * block cache maintained by --rw-fast-io writes stays authoritative. */
+    rc = ext4_extent_pread_cached(ctx->fs->io, map, buf, offset, want, out_read);
 
 out:
     if (fs_locked) {
         LeaveCriticalSection(&ctx->fs_lock);
     }
     ztrace_srw_release_shared(&ctx->rwlock, &lg);
-    free(heap_blk);
+    ext4_extent_map_release(map);
     if (t_vfs) {
         uint64_t end = ztrace_now_qpc();
         ztrace_record_complete("vfs", "ext2fs_file_read", t_vfs, end - t_vfs,

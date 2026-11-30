@@ -73,13 +73,14 @@ errcode_t ext4_extent_block_buf(uint32_t blocksize, uint8_t *stack_buf, size_t s
 errcode_t ext4_extent_read_data_blocks(io_channel io, uint32_t blocksize, blk64_t pblk,
                                        uint8_t *dst, uint32_t in_blk, uint32_t byte_len,
                                        uint8_t *blk_buf) {
+    /* blocksize is authoritative: callers pass the block size that pblk is expressed in,
+     * and io->block_size is kept equal to it by ext2fs_open2()/win32_set_blksize(). */
     uint32_t bsz = blocksize;
     uint32_t rem = byte_len;
     blk64_t cur_pblk = pblk;
     errcode_t retval = 0;
 
-    if (rem == 0) return 0;
-    bsz = (uint32_t)io->block_size;
+    if (rem == 0 || bsz == 0) return 0;
 
     if (in_blk != 0 || rem < bsz) {
         uint32_t c = bsz - in_blk;

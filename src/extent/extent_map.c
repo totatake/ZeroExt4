@@ -311,9 +311,18 @@ int ext4_extent_resolve(const ext4_extent_map_t *map, uint64_t req_offset, uint6
     return 0;
 }
 
+/* Shared run-consuming read loop.
+ * use_block_cache == 0: physical-span bypass (win32_io_pread_direct) for Read-Only / Overlay-lower.
+ * use_block_cache == 1: io_channel_read_blk64 so the win32_io block cache stays authoritative
+ * for --rw-fast-io, where data and metadata writes maintain that cache. */
 static int ext4_extent_pread_impl(io_channel io, const ext4_extent_map_t *map, void *buf,
-                                  uint64_t offset, uint32_t length, uint32_t *out_read) {
+                                  uint64_t offset, uint32_t length, uint32_t *out_read,
+                                  int use_block_cache) {
     uint32_t done = 0;
+    uint8_t stack_blk[4096];
+    uint8_t *heap_blk = NULL;
+    uint8_t *blk_buf = NULL;
+    int rc = 0;
 
     if (!map || !out_read) return -EINVAL;
     *out_read = 0;
@@ -339,6 +348,12 @@ static int ext4_extent_pread_impl(io_channel io, const ext4_extent_map_t *map, v
 
     if (!io) return -EINVAL;
 
+    if (use_block_cache) {
+        errcode_t bretval = ext4_extent_block_buf(map->block_size, stack_blk,
+                                                  sizeof(stack_blk), &heap_blk, &blk_buf);
+        if (bretval != 0) return ext4_errcode_to_errno(bretval);
+    }
+
     while (done < length) {
         uint64_t phys_off = 0;
         uint64_t io_len = 0;
@@ -350,30 +365,57 @@ static int ext4_extent_pread_impl(io_channel io, const ext4_extent_map_t *map, v
         if (!mapped || is_sparse) {
             memset((uint8_t *)buf + done, 0, (size_t)io_len);
         } else {
-            errcode_t retval = win32_io_pread_direct(io, phys_off,
-                                                     (uint8_t *)buf + done, (size_t)io_len);
+            errcode_t retval;
+            if (use_block_cache) {
+                uint32_t bsz = map->block_size;
+                retval = ext4_extent_read_data_blocks(io, bsz, (blk64_t)(phys_off / bsz),
+                                                      (uint8_t *)buf + done,
+                                                      (uint32_t)(phys_off % bsz),
+                                                      (uint32_t)io_len, blk_buf);
+            } else {
+                retval = win32_io_pread_direct(io, phys_off,
+                                               (uint8_t *)buf + done, (size_t)io_len);
+            }
             if (retval != 0) {
                 if (done > 0) {
                     *out_read = done;
-                    return 0;
+                    rc = 0;
+                    goto out;
                 }
-                return ext4_errcode_to_errno(retval);
+                rc = ext4_errcode_to_errno(retval);
+                goto out;
             }
         }
         done += (uint32_t)io_len;
     }
 
     *out_read = done;
-    return 0;
+    rc = 0;
+
+out:
+    free(heap_blk);
+    return rc;
 }
 
 int ext4_extent_pread(io_channel io, const ext4_extent_map_t *map, void *buf,
                       uint64_t offset, uint32_t length, uint32_t *out_read) {
     uint64_t _zt0 = ztrace_is_enabled() ? ztrace_now_qpc() : 0;
-    int rc = ext4_extent_pread_impl(io, map, buf, offset, length, out_read);
+    int rc = ext4_extent_pread_impl(io, map, buf, offset, length, out_read, 0);
     if (_zt0) {
         uint32_t got = out_read ? *out_read : 0;
         ztrace_record_complete("extent", "ext4_extent_pread", _zt0, ztrace_now_qpc() - _zt0,
+                               offset, (uint64_t)got, (int64_t)rc, ZTRACE_ARGS_IO);
+    }
+    return rc;
+}
+
+int ext4_extent_pread_cached(io_channel io, const ext4_extent_map_t *map, void *buf,
+                             uint64_t offset, uint32_t length, uint32_t *out_read) {
+    uint64_t _zt0 = ztrace_is_enabled() ? ztrace_now_qpc() : 0;
+    int rc = ext4_extent_pread_impl(io, map, buf, offset, length, out_read, 1);
+    if (_zt0) {
+        uint32_t got = out_read ? *out_read : 0;
+        ztrace_record_complete("extent", "ext4_extent_pread_cached", _zt0, ztrace_now_qpc() - _zt0,
                                offset, (uint64_t)got, (int64_t)rc, ZTRACE_ARGS_IO);
     }
     return rc;

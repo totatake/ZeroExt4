@@ -53,9 +53,16 @@ void ext4_extent_map_release(ext4_extent_map_t *map);
 int ext4_extent_resolve(const ext4_extent_map_t *map, uint64_t req_offset, uint64_t req_len,
                         uint64_t *out_phys_offset, uint64_t *out_io_len, int *out_is_sparse);
 
-/* Lockless direct read across extent runs using win32_io_pread_direct(). */
+/* Lockless direct read across extent runs using win32_io_pread_direct().
+ * Used by Read-Only / Overlay-lower fast-io (block cache is bypassed). */
 int ext4_extent_pread(io_channel io, const ext4_extent_map_t *map, void *buf,
                       uint64_t offset, uint32_t length, uint32_t *out_read);
+
+/* Same resolve/run loop as ext4_extent_pread(), but every span is read through
+ * io_channel_read_blk64() so the win32_io block cache stays authoritative.
+ * Required for --rw-fast-io, where data and metadata writes go through that cache. */
+int ext4_extent_pread_cached(io_channel io, const ext4_extent_map_t *map, void *buf,
+                             uint64_t offset, uint32_t length, uint32_t *out_read);
 
 /* Thread-safe LRU cache keyed by ext2_ino_t (holds its own ref on each cached map). */
 ext4_extent_cache_t *ext4_extent_cache_create(size_t max_entries);
