@@ -234,7 +234,8 @@ namespace ZeroExt4.Gui.Tests
             };
             List<string> roArgs = ZeroExt4ArgBuilder.BuildMountArgs(roReq, "Local\\Evt1", true, 1000);
             Assert(!roArgs.Contains("--rw"), "RO should not have --rw");
-            Assert(!roArgs.Contains("--no-direct-io"), "RO with DirectIO on should not pass --no-direct-io");
+            Assert(!roArgs.Contains("--no-ro-fast-io"), "RO with FastIO on should not pass --no-ro-fast-io");
+            Assert(!roArgs.Contains("--no-direct-io"), "RO must not pass the deprecated --no-direct-io");
             Assert(roArgs.Contains("--stop-event") && roArgs.Contains("Local\\Evt1"), "stop-event present");
             Assert(roArgs.Contains("--json-events"), "json-events present");
             Assert(roArgs.Contains("--stats-interval") && roArgs.Contains("1000"), "stats-interval present");
@@ -250,7 +251,8 @@ namespace ZeroExt4.Gui.Tests
             roReq.EnableDirectIo = false;
             roReq.CaseSensitive = true;
             List<string> roNoDirect = ZeroExt4ArgBuilder.BuildMountArgs(roReq);
-            Assert(roNoDirect.Contains("--no-direct-io"), "RO with DirectIO off must pass --no-direct-io");
+            Assert(roNoDirect.Contains("--no-ro-fast-io"), "RO with FastIO off must pass --no-ro-fast-io");
+            Assert(!roNoDirect.Contains("--no-direct-io"), "RO must not pass the deprecated --no-direct-io alias");
             Assert(roNoDirect.Contains("--case-sensitive"), "CaseSensitive must pass --case-sensitive");
 
             var ovReq = new MountRequest
@@ -266,7 +268,13 @@ namespace ZeroExt4.Gui.Tests
             List<string> ovArgs = ZeroExt4ArgBuilder.BuildMountArgs(ovReq);
             Assert(ovArgs.Contains("--overlay") && ovArgs.Contains(@"D:\ext4_upper"), "Overlay args present");
             Assert(!ovArgs.Contains("--rw"), "Overlay must never combine --rw");
+            Assert(!ovArgs.Contains("--no-ro-fast-io"), "Overlay with FastIO on must not pass --no-ro-fast-io");
             Assert(ovArgs.Contains("--cache-blocks") && ovArgs.Contains("4096"), "custom cache blocks");
+
+            ovReq.EnableDirectIo = false;
+            List<string> ovNoFast = ZeroExt4ArgBuilder.BuildMountArgs(ovReq);
+            Assert(ovNoFast.Contains("--no-ro-fast-io"), "Overlay with FastIO off must pass --no-ro-fast-io");
+            ovReq.EnableDirectIo = true;
 
             var rwReq = new MountRequest
             {
@@ -280,7 +288,8 @@ namespace ZeroExt4.Gui.Tests
             List<string> rwArgs = ZeroExt4ArgBuilder.BuildMountArgs(rwReq);
             Assert(rwArgs.Contains("--rw"), "RW must include --rw");
             Assert(rwArgs.Contains("--ro-fallback"), "RW with fallback must include --ro-fallback");
-            Assert(!rwArgs.Contains("--direct-io") && !rwArgs.Contains("--no-direct-io"), "RW must not pass direct-io flags");
+            Assert(!rwArgs.Contains("--direct-io") && !rwArgs.Contains("--no-direct-io"), "RW must not pass deprecated direct-io flags");
+            Assert(!rwArgs.Contains("--ro-fast-io") && !rwArgs.Contains("--no-ro-fast-io"), "RW must not pass ro-fast-io flags");
             Assert(!rwArgs.Contains("--rw-fast-io"), "Default RW must not pass --rw-fast-io");
 
             rwReq.EnableRwFastIo = true;

@@ -50,8 +50,8 @@ Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\WinFsp" -Name InstallDir
   - 起動時に接続中の物理ディスクを自動スキャンします（非管理者権限の場合はツールバーの **「管理者権限で再起動」** から UAC 昇格できます）。
   - `.img` / `.raw` ファイルの追加（**「イメージを追加...」** ボタンまたはドラッグ＆ドロップ）と新規 ext4 イメージ作成（**「新規作成...」**）は左ペイン下部から実行できます（非管理者権限のまま利用可能）。
 - **マウント設定タブ**:
-  - モードカードから **Read-Only**（既定・Direct I/O ON）・**Overlay**（v2 `.wh.__ext4_lower_id` 事前検証・非空未識別フォルダ拒否ガード・**差分確認 / `.tar` エクスポート / 安全リセット** UI 付き）・**Read-Write**（Dirty／エラー／暗号化検出時は安全のため自動抑止し RO / Overlay を推奨）を選択し、空きドライブレター（既定は `L:` 優先）または空 NTFS フォルダへワンクリックでマウントします。
-  - 詳細設定では Direct I/O 切替・大文字／小文字の区別（`--case-sensitive`）・**POSIX 所有者／パーミッション設定**（`--uid` / `--gid` / `--inherit-owner` / `--fmode` / `--dmode`、ボリュームごとのプリセット保存対応）・LRU キャッシュブロック数・デバッグログ・Perfetto トレース出力・同等 CLI コマンドのコピーを行えます（「詳細 & ログ」タブの **「診断を実行 (`doctor`)」** ボタンから環境・ボリューム・Upperdir の一括診断も可能です）。
+  - モードカードから **Read-Only**（既定・RO Fast I/O ON）・**Overlay**（v2 `.wh.__ext4_lower_id` 事前検証・非空未識別フォルダ拒否ガード・**差分確認 / `.tar` エクスポート / 安全リセット** UI 付き）・**Read-Write**（Dirty／エラー／暗号化検出時は安全のため自動抑止し RO / Overlay を推奨）を選択し、空きドライブレター（既定は `L:` 優先）または空 NTFS フォルダへワンクリックでマウントします。
+  - 詳細設定では RO Fast I/O 切替・大文字／小文字の区別（`--case-sensitive`）・**POSIX 所有者／パーミッション設定**（`--uid` / `--gid` / `--inherit-owner` / `--fmode` / `--dmode`、ボリュームごとのプリセット保存対応）・LRU キャッシュブロック数・デバッグログ・Perfetto トレース出力・同等 CLI コマンドのコピーを行えます（「詳細 & ログ」タブの **「診断を実行 (`doctor`)」** ボタンから環境・ボリューム・Upperdir の一括診断も可能です）。
 - **アクティブマウントタブ & システムトレイ**:
   - 稼働中のマウントごとの読取／書込スループット（MB/s）および累計転送量をリアルタイム表示し、「エクスプローラーで開く」や安全なアンマウントを実行できます。
   - マウント中にウィンドウを閉じた場合はシステムトレイへ最小化してマウントを維持できます（トレイメニューから再表示・開く・一括アンマウント終了が可能）。
@@ -105,13 +105,13 @@ Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\WinFsp" -Name InstallDir
 > **`--rw` モード利用時のデータ破壊リスク**: `--rw`（直接 Read-Write）は Linux カーネルのような JBD2 トランザクションジャーナリングを伴わず、`libext2fs` を通じて ext4 のメタデータおよびデータブロックを直接更新します。書込中の異常終了・強制終了・電源断や予期しないバグにより ext4 パーティション／イメージが破損するおそれがあります。重要なデータでは事前バックアップを取得するか、下位 ext4 を 1 バイトも書き換えない `--overlay` モードを使用してください（万一 `--rw` 書き込み中に異常終了した場合は、Linux 上で `e2fsck` による検査・修復を実施してください）。
 
 ```powershell
-# Read-Only + Direct Extent I/O マウント（既定動作：フラグ不要・GGUF 等も高速かつ安全に読取可）
+# Read-Only + RO Fast I/O マウント（既定動作：フラグ不要・GGUF 等も高速かつ安全に読取可）
 .\build\zeroext4.exe mount --source test.img --mountpoint L:
 
-# Direct I/O を無効化して標準の 8MB ブロック LRU キャッシュ経路のみでマウント
-.\build\zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --no-direct-io
+# RO Fast I/O を無効化して標準の 8MB ブロック LRU キャッシュ経路のみでマウント
+.\build\zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --no-ro-fast-io
 
-# Read-Write マウント（既定は上流 libext2fs 準拠、Dirty Journal 検出時は自動拒否、Direct I/O は自動無効）
+# Read-Write マウント（既定は上流 libext2fs 準拠・完全ステートレス、Dirty Journal 検出時は自動拒否）
 .\build\zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --rw
 
 # Read-Write + バッチ連続エクステント高速 I/O（実験的オプトイン・独自経路のためテスト用途等向け）
@@ -128,14 +128,16 @@ Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\WinFsp" -Name InstallDir
 
 主なオプション一覧：
 - `--rw`: ext4 への直接 Read-Write マウントを有効化（未指定時は Read-Only、`--overlay` とは併用不可、既定は上流 `e2fsprogs` 準拠）
-- `--rw-fast-io`: `--rw` 併用時のみ有効な実験的オプション。`ext2fs_file_read`/`write` をバイパスし、独自のバッチ連続エクステント書込・`fs_lock` 外並列読込を有効化（想定外の不具合リスクを避けるため既定は無効）
+- `--rw-fast-io`: `--rw` 併用時のみ有効な実験的オプション。`ext2fs_file_read`/`write` をバイパスし、独自のバッチ連続エクステント書込・`fs_lock` 外並列読込を有効化（想定外の不具合リスクを避けるため既定は無効、`--ro` / `--ro-fast-io` / `--no-ro-fast-io` とは併用不可）
 - `--overlay <dir>`: NTFS Upperdir を指定して非破壊 Overlay RW マウント（Lower ext4 は厳密 RO、`--rw` とは併用不可、v2 `.wh.__ext4_lower_id` で UUID・GPT PartUUID・パーティション配置・`:cs` モードを照合し、マーカー無し非空フォルダは `-ENOTEMPTY` で拒否）
 - `--case-sensitive`: ファイル名・ディレクトリ名の大文字・小文字を区別してマウント（`--overlay` 併用時は空の NTFS Upperdir に `FileCaseSensitiveInfo` 属性を設定し、`.wh.__ext4_lower_id` に `:cs` 識別子を記録）
 - `--uid <N>` / `--gid <N>`: `--rw` / `--overlay` マウント時・オフライン `write`/`mkdir`・`overlay diff`/`export` で新規エントリに適用する POSIX UID/GID（既定 `0`、Linux 慣例の `1000` 等を指定可；未指定かつ親ディレクトリに `setgid` がある場合は親 GID を継承）
 - `--inherit-owner`: `--uid`/`--gid` 固定指定の代わりに、親（または `overlay` 時は最寄り下位祖先の）ディレクトリの UID/GID を新規作成エントリへ継承（`mount` / `write` / `mkdir` / `overlay diff`/`export` 対応）
 - `--fmode <octal>` / `--dmode <octal>`（オフライン `write`/`mkdir` では `--mode <octal>` も可）: 新規作成ファイル（既定 `0644`）および新規ディレクトリ（既定 `0755`）の 8 進数 POSIX パーミッションを指定（`0001..7777`、親が `setgid` ならディレクトリへ `02000` を自動継承）
-- `--no-direct-io`: RO / `--overlay` 時の既定 Direct Extent I/O を無効化し、標準ブロックキャッシュ経路を使用
-- `--direct-io`: Direct Extent I/O を明示有効化（RO / `--overlay` では既定 ON のため通常不要、`--rw` とは併用不可）
+- `--ro`: Read-Only マウントを明示指定（既定と同じ動作。`--rw` とは併用不可）
+- `--ro-fast-io`: RO / `--overlay` 時の RO Fast I/O（エクステント配置解決経由の直接読み取り）を明示有効化（既定 ON のため通常不要、`--rw` とは併用不可。`--direct-io` の後継）
+- `--no-ro-fast-io`: RO / `--overlay` 時の既定 RO Fast I/O を無効化し、標準ブロックキャッシュ経路を使用（`--no-direct-io` の後継）
+- `--direct-io` / `--no-direct-io`: **非推奨**（それぞれ `--ro-fast-io` / `--no-ro-fast-io` の互換エイリアスとして受理継続、stderr に非推奨警告を表示）
 - `--cache-blocks <N>`: LRU ブロックキャッシュ数（既定 2048 ブロック = 8MB @ 4KB）
 - `--file-info-timeout <ms|infinite>`: WinFsp カーネルメタデータ／キャッシュ有効時間（RO 時は既定 `infinite`）
 - `--ro-fallback`: `--rw` 指定時に Dirty Journal 検出時へ RO 自動フォールバック

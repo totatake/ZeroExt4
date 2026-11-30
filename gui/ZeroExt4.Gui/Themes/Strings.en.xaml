@@ -81,9 +81,9 @@
     <sys:String x:Key="Str_NoVolumeSelectedDesc">Select an ext2 / ext3 / ext4 partition from the list on the left, or open an .img file via "Add Image..." or "New Image...".</sys:String>
     <sys:String x:Key="Str_Step1SelectMode">1. Select Mount Mode</sys:String>
     <sys:String x:Key="Str_ModeRecommendedBadge">Recommended</sys:String>
-    <sys:String x:Key="Str_ModeRoDesc">Safely mount read-only. Direct Extent I/O is enabled for maximum read speed.</sys:String>
+    <sys:String x:Key="Str_ModeRoDesc">Safely mount read-only. RO Fast I/O is enabled for maximum read speed.</sys:String>
     <sys:String x:Key="Str_ModeOverlayBadge">Safe RW</sys:String>
-    <sys:String x:Key="Str_ModeOverlayDesc">Keeps the original ext4 strictly protected (RO + Direct I/O) and writes changes/new files to an NTFS folder.</sys:String>
+    <sys:String x:Key="Str_ModeOverlayDesc">Keeps the original ext4 strictly protected (RO + Fast I/O) and writes changes/new files to an NTFS folder.</sys:String>
     <sys:String x:Key="Str_ModeRwBadge">Direct RW</sys:String>
     <sys:String x:Key="Str_ModeRwDesc">Writes directly to the ext4 volume. Dirty-journal protection guards against unsafe mounts.</sys:String>
     <sys:String x:Key="Str_OverlayTitle">Overlay Destination Folder (NTFS Upperdir)</sys:String>
@@ -101,8 +101,8 @@
     <sys:String x:Key="Str_SelectEmptyFolderBtn">Select Empty Folder...</sys:String>
     <sys:String x:Key="Str_AutoOpenExplorerCheck">Automatically open in Explorer after mounting</sys:String>
     <sys:String x:Key="Str_AdvancedExpanderHeader">Advanced Options &amp; CLI Command Preview</sys:String>
-    <sys:String x:Key="Str_DirectIoCheck">Enable Direct Extent I/O (Default ON for RO / Overlay)</sys:String>
-    <sys:String x:Key="Str_RwDirectIoNote">* Direct I/O is automatically disabled in Read-Write mode to preserve filesystem consistency.</sys:String>
+    <sys:String x:Key="Str_DirectIoCheck">Enable RO Fast I/O (extent direct read, default ON for RO / Overlay. CLI: --ro-fast-io / --no-ro-fast-io)</sys:String>
+    <sys:String x:Key="Str_RwDirectIoNote">* RO Fast I/O is automatically disabled in Read-Write mode to preserve filesystem consistency (opt in with --rw-fast-io).</sys:String>
     <sys:String x:Key="Str_RwFastIoCheck">Enable batched extent fast I/O in RW mode (--rw-fast-io, Experimental)</sys:String>
     <sys:String x:Key="Str_RwFastIoNote">* Default --rw uses upstream e2fsprogs (libext2fs) I/O for maximum compatibility. Enabling --rw-fast-io uses custom batched extent allocation/reads and increases metadata-bug risk on unexpected edges.</sys:String>
     <sys:String x:Key="Str_CaseSensitiveCheck">Case-sensitive filenames (--case-sensitive)</sys:String>

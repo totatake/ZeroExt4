@@ -81,7 +81,7 @@
     <sys:String x:Key="Str_NoVolumeSelectedDesc">左側のリストから ext2 / ext3 / ext4 パーティションを選択するか、「イメージを追加...」「新規作成...」から .img ファイルを開いてください。</sys:String>
     <sys:String x:Key="Str_Step1SelectMode">1. マウントモードを選択</sys:String>
     <sys:String x:Key="Str_ModeRecommendedBadge">推奨</sys:String>
-    <sys:String x:Key="Str_ModeRoDesc">読み取り専用で安全にアクセスします。Direct I/O が有効になり最高速で読み込めます。</sys:String>
+    <sys:String x:Key="Str_ModeRoDesc">読み取り専用で安全にアクセスします。RO Fast I/O が有効になり最高速で読み込めます。</sys:String>
     <sys:String x:Key="Str_ModeOverlayBadge">非破壊RW</sys:String>
     <sys:String x:Key="Str_ModeOverlayDesc">元の ext4 は完全に保護（RO+直読）し、変更・新規作成だけ指定の NTFS フォルダに保存します。</sys:String>
     <sys:String x:Key="Str_ModeRwBadge">直接書込</sys:String>
@@ -101,8 +101,8 @@
     <sys:String x:Key="Str_SelectEmptyFolderBtn">空フォルダを選択...</sys:String>
     <sys:String x:Key="Str_AutoOpenExplorerCheck">マウント完了後にエクスプローラーで自動的に開く</sys:String>
     <sys:String x:Key="Str_AdvancedExpanderHeader">詳細設定・CLI コマンドプレビュー</sys:String>
-    <sys:String x:Key="Str_DirectIoCheck">ダイレクト・エクステント I/O (Direct I/O) を有効にする（RO / Overlay 時は既定 ON）</sys:String>
-    <sys:String x:Key="Str_RwDirectIoNote">※ Read-Write モードでは整合性維持のため Direct I/O は自動的に無効化されます。</sys:String>
+    <sys:String x:Key="Str_DirectIoCheck">RO Fast I/O（エクステント直読、既定 ON）を有効にする（RO / Overlay 時。CLI: --ro-fast-io / --no-ro-fast-io）</sys:String>
+    <sys:String x:Key="Str_RwDirectIoNote">※ Read-Write モードでは整合性維持のため RO Fast I/O は自動的に無効化されます（高速化は --rw-fast-io で明示有効化）。</sys:String>
     <sys:String x:Key="Str_RwFastIoCheck">RW モードでバッチ連続エクステント高速 I/O を有効にする (--rw-fast-io・実験的)</sys:String>
     <sys:String x:Key="Str_RwFastIoNote">※ 既定の --rw は上流 e2fsprogs (libext2fs) 準拠の標準経路で動作します。--rw-fast-io を有効にすると独自のバッチ処理を使用するため、想定外の不具合による破損リスクが高まります。</sys:String>
     <sys:String x:Key="Str_CaseSensitiveCheck">ファイル名の大文字・小文字を区別する (--case-sensitive)</sys:String>

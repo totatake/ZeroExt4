@@ -48,6 +48,9 @@ int main(int argc, char **argv) {
     if (!suite || strcmp(suite, "perfetto_trace") == 0) {
         failures += run_suite_perfetto_trace();
     }
+    if (!suite || strcmp(suite, "cli_options") == 0) {
+        failures += run_suite_cli_options();
+    }
 
 #if defined(_MSC_VER) && defined(_DEBUG) && defined(ZEROEXT4_ENABLE_LEAK_CHECK)
     _CrtMemCheckpoint(&mem_end);

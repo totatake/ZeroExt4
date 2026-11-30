@@ -111,14 +111,15 @@ static void print_usage(void) {
         "  zeroext4 rm <image_path> <ext4_path> [--partition <N>]\n"
         "  zeroext4 mv <image_path> <src_path> <dst_path> [--partition <N>]\n"
         "  zeroext4 extents <image_or_disk> <ext4_path> [--partition <N>]\n"
-        "  zeroext4 mount --source <image_or_disk> --mountpoint <L:|dir> [--partition <N>] [--rw | --overlay <ntfs_upper_dir>]\n"
-        "                [--rw-fast-io] [--uid <N>] [--gid <N>] [--inherit-owner] [--fmode <octal>] [--dmode <octal>]\n"
-        "                [--case-sensitive] [--no-direct-io | --direct-io] [--file-info-timeout <ms|infinite>]\n"
+        "  zeroext4 mount --source <image_or_disk> --mountpoint <L:|dir> [--partition <N>] [--ro | --rw | --overlay <ntfs_upper_dir>]\n"
+        "                [--ro-fast-io | --no-ro-fast-io] [--rw-fast-io] [--uid <N>] [--gid <N>] [--inherit-owner]\n"
+        "                [--fmode <octal>] [--dmode <octal>] [--case-sensitive] [--file-info-timeout <ms|infinite>]\n"
         "                [--ro-fallback] [--force-dirty] [--ignore-csum-errors] [--cache-blocks <N>] [--debug] [--stop-event <name>]\n"
         "                [--json-events] [--stats-interval <ms>] [--trace <output_json>] [--trace-events <N>]\n"
         "  zeroext4 unmount <L:>     (remove a stale drive letter left by a terminated mount)\n"
         "\n"
-        "  Default mount mode is Read-Only with Direct Extent I/O enabled.\n"
+        "  Default mount mode is Read-Only with RO Fast I/O enabled (--ro-fast-io).\n"
+        "  Deprecated aliases: --direct-io == --ro-fast-io, --no-direct-io == --no-ro-fast-io.\n"
         "  A mount stays active while the 'mount' process runs; press Ctrl+C in that console to unmount.\n"
     );
 }
@@ -188,6 +189,10 @@ static int has_flag(int argc, char **argv, const char *flag) {
         if (strcmp(argv[i], flag) == 0) return 1;
     }
     return 0;
+}
+
+static int has_any_flag(int argc, char **argv, const char *flag_a, const char *flag_b) {
+    return has_flag(argc, argv, flag_a) || has_flag(argc, argv, flag_b);
 }
 
 static const char *find_positional_skip_opts(int argc, char **argv, int start_idx, int target_pos) {
@@ -1144,13 +1149,16 @@ static int cmd_mount(int argc, char **argv) {
     uint32_t trace_events = parse_u32_opt(argc, argv, "--trace-events", 0);
     int has_fi_timeout = 0;
     uint32_t fi_timeout_ms = 0;
+    int ro_mode = has_flag(argc, argv, "--ro");
     int rw = has_flag(argc, argv, "--rw");
     int rw_fast_io = has_flag(argc, argv, "--rw-fast-io");
     int ro_fallback = has_flag(argc, argv, "--ro-fallback");
     int force_dirty = has_flag(argc, argv, "--force-dirty");
     int ignore_csum_errors = has_flag(argc, argv, "--ignore-csum-errors");
-    int direct_io = has_flag(argc, argv, "--direct-io");
-    int no_direct_io = has_flag(argc, argv, "--no-direct-io");
+    /* --direct-io / --no-direct-io are accepted compatibility aliases of the
+     * --ro-fast-io / --no-ro-fast-io pair (see docs/adr/ADR-0015). */
+    int ro_fast_io = has_any_flag(argc, argv, "--ro-fast-io", "--direct-io");
+    int no_ro_fast_io = has_any_flag(argc, argv, "--no-ro-fast-io", "--no-direct-io");
     int case_sensitive = has_flag(argc, argv, "--case-sensitive");
     int inherit_owner = has_flag(argc, argv, "--inherit-owner");
     int has_uid = 0, has_gid = 0, has_fmode = 0, has_dmode = 0;
@@ -1187,6 +1195,14 @@ static int cmd_mount(int argc, char **argv) {
         return 1;
     }
 
+    /* Deprecated aliases: accepted for compatibility, warned on stderr. */
+    if (has_flag(argc, argv, "--no-direct-io")) {
+        fprintf(stderr, "Warning: --no-direct-io is deprecated; use --no-ro-fast-io instead.\n");
+    }
+    if (has_flag(argc, argv, "--direct-io")) {
+        fprintf(stderr, "Warning: --direct-io is deprecated; use --ro-fast-io instead.\n");
+    }
+
     if (rw && overlay_dir && overlay_dir[0] != '\0') {
         const char *msg = "Error: --rw and --overlay cannot be used together "
                           "(--overlay writes to the NTFS upperdir while keeping lower ext4 read-only).";
@@ -1195,15 +1211,29 @@ static int cmd_mount(int argc, char **argv) {
         return 1;
     }
 
-    if (direct_io && no_direct_io) {
-        const char *msg = "Error: --direct-io and --no-direct-io cannot be used together.";
+    if (ro_mode && rw) {
+        const char *msg = "Error: --ro and --rw cannot be used together.";
         fprintf(stderr, "%s\n", msg);
         emit_mount_error_json(json_events, "args", -EINVAL, msg);
         return 1;
     }
 
-    if (direct_io && rw) {
-        const char *msg = "Error: --direct-io is only supported in Read-Only (default) or --overlay mode.";
+    if (ro_fast_io && no_ro_fast_io) {
+        const char *msg = "Error: --ro-fast-io and --no-ro-fast-io cannot be used together.";
+        fprintf(stderr, "%s\n", msg);
+        emit_mount_error_json(json_events, "args", -EINVAL, msg);
+        return 1;
+    }
+
+    if (ro_fast_io && rw) {
+        const char *msg = "Error: --ro-fast-io is only supported in Read-Only (default) or --overlay mode.";
+        fprintf(stderr, "%s\n", msg);
+        emit_mount_error_json(json_events, "args", -EINVAL, msg);
+        return 1;
+    }
+
+    if (no_ro_fast_io && rw) {
+        const char *msg = "Error: --no-ro-fast-io is only supported in Read-Only (default) or --overlay mode.";
         fprintf(stderr, "%s\n", msg);
         emit_mount_error_json(json_events, "args", -EINVAL, msg);
         return 1;
@@ -1293,8 +1323,8 @@ static int cmd_mount(int argc, char **argv) {
     cfg.force_rw_on_dirty = force_dirty;
     cfg.ignore_csum_errors = ignore_csum_errors;
     cfg.case_insensitive = case_sensitive ? 0 : 1;
-    cfg.enable_direct_io = direct_io ? 1 : 0;
-    cfg.disable_direct_io = no_direct_io ? 1 : 0;
+    cfg.enable_direct_io = ro_fast_io ? 1 : 0;
+    cfg.disable_direct_io = no_ro_fast_io ? 1 : 0;
     cfg.enable_rw_fast_io = rw_fast_io ? 1 : 0;
     cfg.has_file_info_timeout = has_fi_timeout;
     cfg.file_info_timeout = fi_timeout_ms;
@@ -1355,6 +1385,7 @@ static int cmd_mount(int argc, char **argv) {
         printf(",\"read_only\":%s", ctx->read_only ? "true" : "false");
         printf(",\"lower_read_only\":%s", ctx->lower_read_only ? "true" : "false");
         printf(",\"direct_io\":%s", ctx->enable_direct_io ? "true" : "false");
+        printf(",\"ro_fast_io\":%s", ctx->enable_direct_io ? "true" : "false");
         printf(",\"rw_fast_io\":%s", ctx->enable_rw_fast_io ? "true" : "false");
         printf(",\"fell_back_to_ro\":%s", ctx->fell_back_to_ro ? "true" : "false");
         printf(",\"overlay_upper\":"); print_json_str(overlay_dir ? overlay_dir : "");
@@ -1362,7 +1393,7 @@ static int cmd_mount(int argc, char **argv) {
         printf("}\n");
         fflush(stdout);
     } else {
-        printf("Mounted '%s' (partition=%u, mode=%s, direct_io=%s%s%s%s) at %s. Press Ctrl+C to unmount...\n",
+        printf("Mounted '%s' (partition=%u, mode=%s, ro_fast_io=%s%s%s%s) at %s. Press Ctrl+C to unmount...\n",
                src, part, mode_str, ctx->enable_direct_io ? "on" : "off",
                ctx->enable_rw_fast_io ? ", rw_fast_io=on" : "",
                overlay_dir ? ", upper=" : "", overlay_dir ? overlay_dir : "", mp);

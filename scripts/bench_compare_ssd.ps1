@@ -144,10 +144,10 @@ function Stop-ZeroExt4Mount {
 }
 
 function Start-ZeroExt4Mount {
-    param([string]$PhysPath, [bool]$DirectIo)
+    param([string]$PhysPath, [bool]$RoFastIo)
     Remove-Item -Force -ErrorAction SilentlyContinue $MountOut, $MountErr
     $argList = @("mount", "--source", $PhysPath, "--partition", "1", "--mountpoint", $MountDrive)
-    if (-not $DirectIo) { $argList += "--no-direct-io" }
+    if (-not $RoFastIo) { $argList += "--no-ro-fast-io" }
 
     $script:ZeroExt4Proc = Start-Process -FilePath $ExeCli -ArgumentList $argList -PassThru -NoNewWindow -RedirectStandardOutput $MountOut -RedirectStandardError $MountErr
     $mountedFile = "$MountDrive\model.gguf"
@@ -366,18 +366,18 @@ echo "Initialized GPT + ext4 on $PART ($FILE_MB MB /model.gguf)"
     foreach ($l in $extOut) { Write-Log "  $($l.ToString().TrimEnd())" }
     Write-Log ""
 
-    Write-Log "=== [2/5] ZeroExt4 (Standard: --no-direct-io, $physPath -> $MountDrive) ==="
-    Start-ZeroExt4Mount -PhysPath $physPath -DirectIo $false
+    Write-Log "=== [2/5] ZeroExt4 (Standard: --no-ro-fast-io, $physPath -> $MountDrive) ==="
+    Start-ZeroExt4Mount -PhysPath $physPath -RoFastIo $false
     foreach ($t in $suite) {
         Invoke-WinBench -Backend "ZeroExt4 (Standard)" -TargetPath "$MountDrive\model.gguf" -ChunkKB $t.KB -CacheMode $t.Cache -AccessPattern $t.Pat -WarmMode $t.Warm -WorkloadLabel $t.Label
     }
     Stop-ZeroExt4Mount
     Write-Log ""
 
-    Write-Log "=== [3/5] ZeroExt4 (Default: Direct I/O ON, $physPath -> $MountDrive) ==="
-    Start-ZeroExt4Mount -PhysPath $physPath -DirectIo $true
+    Write-Log "=== [3/5] ZeroExt4 (Default: RO Fast I/O ON, $physPath -> $MountDrive) ==="
+    Start-ZeroExt4Mount -PhysPath $physPath -RoFastIo $true
     foreach ($t in $suite) {
-        Invoke-WinBench -Backend "ZeroExt4 (Default DIO)" -TargetPath "$MountDrive\model.gguf" -ChunkKB $t.KB -CacheMode $t.Cache -AccessPattern $t.Pat -WarmMode $t.Warm -WorkloadLabel $t.Label
+        Invoke-WinBench -Backend "ZeroExt4 (Default FastIO)" -TargetPath "$MountDrive\model.gguf" -ChunkKB $t.KB -CacheMode $t.Cache -AccessPattern $t.Pat -WarmMode $t.Warm -WorkloadLabel $t.Label
     }
     Stop-ZeroExt4Mount
     Write-Log ""

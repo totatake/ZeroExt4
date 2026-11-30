@@ -203,7 +203,7 @@ namespace ZeroExt4.Gui.Models
         public string WriteBytesFormatted => ByteFormatter.Format(WriteBytes);
         public string ReadRateFormatted => ByteFormatter.FormatRate(ReadBytesPerSec);
         public string WriteRateFormatted => ByteFormatter.FormatRate(WriteBytesPerSec);
-        public string DirectIoBadge => DirectIoEnabled ? "Direct I/O: ON" : "Direct I/O: OFF";
+        public string DirectIoBadge => DirectIoEnabled ? "RO Fast I/O: ON" : "RO Fast I/O: OFF";
 
         public event PropertyChangedEventHandler? PropertyChanged;
 

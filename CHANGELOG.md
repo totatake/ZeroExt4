@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `--ro` mount option to make Read-Only mode explicit (same behaviour as the default; mutually exclusive with `--rw`).
+- `--ro-fast-io` / `--no-ro-fast-io` mount options as the successor names of `--direct-io` / `--no-direct-io`, covering the default-on RO / `--overlay` extent-resolution read path (`src/cli/main.c`, `src/vfs/op_init.c`).
+- `ro_fast_io` field in the `--json-events` `mounted` event and `ro_fast_io=on|off` in the human-readable mount banner (the existing `direct_io` field is kept for compatibility).
+- New CTest suite `cli_options` (`tests/test_cli_options.c`, 2 test functions, 7 CTest suites / 60 functions total) verifying the new flag conflicts and the deprecated-alias behaviour of `zeroext4.exe mount`.
+
+### Changed
+- Consolidated the duplicated extent-tree walk / data read-write helpers into `src/extent/extent_walk.{h,c}` shared by `src/vfs/op_read.c`, `src/vfs/op_write.c` and `src/extent/extent_map.c`.
+- `--rw --rw-fast-io` reads now resolve file data through the shared `ext4_extent_extract()` / `ext4_extent_pread_cached()` layer instead of a separate run-collection loop in `src/vfs/op_read.c`.
+- GUI mount arguments now pass `--no-ro-fast-io` instead of the deprecated `--no-direct-io` (`gui/ZeroExt4.Gui/Services/ZeroExt4ArgBuilder.cs`), and GUI labels / logs use the "RO Fast I/O" wording.
+
+### Deprecated
+- `--direct-io` and `--no-direct-io` are now compatibility aliases of `--ro-fast-io` / `--no-ro-fast-io`. They remain accepted and print a deprecation warning on stderr; they will be removed in a future major release.
+
 ## [0.11.2] - 2026-11-29
 
 ### Fixed

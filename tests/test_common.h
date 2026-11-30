@@ -60,5 +60,6 @@ int run_suite_vfs_operations(void);
 int run_suite_winfsp_callbacks(void);
 int run_suite_extent_and_overlay(void);
 int run_suite_perfetto_trace(void);
+int run_suite_cli_options(void);
 
 #endif /* ZEROEXT4_TEST_COMMON_H */

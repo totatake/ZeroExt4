@@ -41,7 +41,7 @@ See [docs/overview.md](docs/overview.md#3-実践ユースケース) for command 
 
 - **Upstream `e2fsprogs` (`libext2fs` `1.47.4`)**: Supports 64-bit blocks, ext4 extents (`EXT4_EXTENTS_FL`), 256B+ inodes (nanosecond timestamps, `crtime`), `metadata_csum` (CRC32C), HTree directories, and WinFsp Reparse Point symlinks (`IO_REPARSE_TAG_SYMLINK`).
 - **2-Tier High-Speed WinFsp Pipeline**: Read-only mounts default to `FileInfoTimeout = INFINITE` (`CcCopyRead` / `Mm`) alongside `PassQueryDirectoryFileName = 1`, `FspGetDirInfoByName`, early `Marker` skipping, and single-pass Open/Write Stat.
-- **Direct Extent I/O Engine (Default ON for RO / Overlay; disable with `--no-direct-io`)**: Uses open-handle `cached_extents`, a 16-shard `extent_cache`, `O(log N)` binary search, and lockless parallel physical-sector reads (`win32_io_pread_direct`). Automatically disabled in `--rw` mode.
+- **RO Fast I/O Engine (Default ON for RO / Overlay; disable with `--no-ro-fast-io`)**: Uses open-handle `cached_extents`, a 16-shard `extent_cache`, `O(log N)` binary search, and lockless parallel physical-sector reads (`win32_io_pread_direct`) shared by both the Read-Only and `--rw-fast-io` read paths. Automatically disabled in `--rw` mode. `--direct-io` / `--no-direct-io` are accepted as deprecated aliases.
 - **Non-Destructive NTFS Overlay Mount (`--overlay`)**: Keeps the lower ext4 volume strictly read-only while redirecting copy-up writes, new files, and whiteout deletions (`.wh.*`) to an NTFS folder with O(1) hash maps, v2 `.wh.__ext4_lower_id` guard, `--case-sensitive` (`FileCaseSensitiveInfo`) support, configurable POSIX ownership/permissions (`--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode`), and `overlay <status|diff|validate|export|reset>` management tools.
 - **Native Windows Async I/O, Diagnostics & Safety Guards**: Eliminates `FileObject->Lock` contention via `FILE_FLAG_OVERLAPPED` + FLS events, performs 4KB RMW, enforces GPT/MBR/EBR partition boundary clamping, blocks unsafe RW mounts on dirty JBD2 journals (`--ro-fallback`) or unsupported ext4 features (`encrypt`/`verity`/`s_journal_dev`), guards Windows reserved names (`CON`/`NUL`/etc.), provides read-only `fsck-lite` & `doctor` diagnostics, and verifies WinFsp/ext4 ownership on `unmount`.
 - **Perfetto Tracing (`--trace`) & Zero-Patch `e2fsprogs`**: Exports lockless thread-local trace spans for [Perfetto UI](https://ui.perfetto.dev/) with zero overhead when off, while isolating MSVC compatibility shims in `compat/`.
@@ -108,6 +108,7 @@ See [Usage Guide](docs/guides/usage.md) for the complete GUI walkthrough, offlin
 - [Performance Evaluation Report](docs/reports/performance-evaluation.md)
 - [Perfetto Trace Analysis & Optimization Report](docs/reports/perfetto-trace-analysis.md)
 - [Technical Comparison with Ext4Windows](docs/reports/ext4windows-comparison.md)
+- [`--direct-io` / `--rw-fast-io` Integration Study](docs/reports/direct-io-rw-fast-io-integration-study.md)
 - [Roadmap](docs/roadmap.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing Guide](CONTRIBUTING.md)

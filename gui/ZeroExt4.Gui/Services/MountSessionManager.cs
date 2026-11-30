@@ -207,7 +207,7 @@ namespace ZeroExt4.Gui.Services
                             }
 
                             _marshalToUi(() => ActiveMounts.Add(info));
-                            _logSink?.Invoke($"[{info.MountPoint}] マウント完了: mode={info.ModeDisplay}, direct_io={(info.DirectIoEnabled ? "on" : "off")}");
+                            _logSink?.Invoke($"[{info.MountPoint}] マウント完了: mode={info.ModeDisplay}, ro_fast_io={(info.DirectIoEnabled ? "on" : "off")}");
                             readyTcs.TrySetResult(info);
                         }
                         else if (string.Equals(ev.Event, "stats", StringComparison.Ordinal) && session != null)

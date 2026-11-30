@@ -229,8 +229,12 @@ add_executable(zeroext4_tests
     tests/test_winfsp_callbacks.c
     tests/test_extent_and_overlay.c
     tests/test_perfetto_trace.c
+    tests/test_cli_options.c
 )
 target_link_libraries(zeroext4_tests PRIVATE zeroext4_core ext2fs)
+# test_cli_options.c spawns the built CLI to verify mount option handling
+target_compile_definitions(zeroext4_tests PRIVATE ZEROEXT4_CLI_PATH="$<TARGET_FILE:zeroext4>")
+add_dependencies(zeroext4_tests zeroext4)
 if(MSVC)
     target_compile_options(zeroext4_tests PRIVATE /W4 /wd4100 /wd4200)
     if(ZEROEXT4_ENABLE_LEAK_CHECK)
@@ -247,6 +251,7 @@ add_test(NAME vfs_operations      COMMAND zeroext4_tests --suite vfs_operations)
 add_test(NAME winfsp_callbacks    COMMAND zeroext4_tests --suite winfsp_callbacks)
 add_test(NAME extent_and_overlay  COMMAND zeroext4_tests --suite extent_and_overlay)
 add_test(NAME perfetto_trace      COMMAND zeroext4_tests --suite perfetto_trace)
+add_test(NAME cli_options         COMMAND zeroext4_tests --suite cli_options)
 
 # Benchmark executable: zeroext4_bench.exe (Direct I/O vs standard VFS/WinFsp read)
 add_executable(zeroext4_bench tests/bench_direct_io.c)

@@ -15,7 +15,7 @@ This file provides concise repository context, build/test commands, and non-nego
 - `src/common/` — `libext2fs` / errno / `NTSTATUS` translation, UTF-8/UTF-16 conversion, and Windows namespace guards (`win_namespace.c`)
 - `compat/` — Non-invasive MSVC C11 & POSIX header shims (`msvc_compat.h`, `msvc_public_compat.h`, `compat/include/`)
 - `third_party/` — Bundled upstream `e2fsprogs` `1.47.4` and standalone WinFsp ABI headers (`winfsp.h`)
-- `tests/` — CTest suite (`test_main.c` + 6 suites / 58 tests) and `bench_direct_io.c` (`zeroext4_bench.exe`)
+- `tests/` — CTest suite (`test_main.c` + 7 suites / 60 tests) and `bench_direct_io.c` (`zeroext4_bench.exe`)
 - `gui/` — `.NET 10` WPF desktop manager (`ZeroExt4.Gui`, zero NuGet deps) and automated tests (`ZeroExt4.Gui.Tests`)
 - `scripts/` — PowerShell build/test/sanitizer/benchmark/upstream-sync scripts and `generate_e2fsprogs_headers.py`
 - `docs/` — Engineering documentation (Japanese default, lowercase `kebab-case`)
@@ -52,7 +52,7 @@ python3 scripts/generate_e2fsprogs_headers.py \
 
 1. **Zero-Patch `third_party/e2fsprogs/`**: Never hand-edit `third_party/e2fsprogs/` with Windows-specific `#ifdef`s. Place compiler/POSIX shims in `compat/` and keep reproducible MSVC C11 adjustments strictly inside `scripts/update_e2fsprogs.ps1`.
 2. **Strict Lock Hierarchy (Deadlock Prevention)**: Always acquire locks in the fixed order `mut_cs` (Overlay) -> `ctx->rwlock` -> `ctx->fs_lock` -> `win32_io` shard `cache_lock`. Leaf locks (`extent_cache` shards, `overlay->map_lock`) must never call upward into VFS/IO locks; `ext4_extent_pread()` holds no locks across `win32_io_pread_direct()`.
-3. **Direct Extent I/O Is Read-Only Lower Only (Default `--rw` Is Stateless)**: Direct Extent I/O is default ON only for Read-Only mounts and `--overlay` (strictly RO Lower). Never enable it for `--rw`; combining `--rw` and `--direct-io` must return `-EINVAL`. Default `--rw` stays strictly stateless (`ext2fs_file_open` -> I/O -> `ext2fs_file_close` via upstream `libext2fs`), with custom batch optimizations strictly gated behind experimental `--rw --rw-fast-io`.
+3. **RO Fast I/O Is Read-Only Lower Only (Default `--rw` Is Stateless)**: RO Fast I/O (extent-resolution direct reads, formerly "Direct Extent I/O") is default ON only for Read-Only mounts and `--overlay` (strictly RO Lower). Never enable it for `--rw`; combining `--rw` with `--ro-fast-io` / `--no-ro-fast-io` must return `-EINVAL`. `--direct-io` / `--no-direct-io` remain deprecated compatibility aliases. Default `--rw` stays strictly stateless (`ext2fs_file_open` -> I/O -> `ext2fs_file_close` via upstream `libext2fs`), with custom batch optimizations strictly gated behind experimental `--rw --rw-fast-io`.
 4. **Safety Guards Must Remain Unbypassable by Default**:
    - `win32_io` must always clamp every read/write within `[partition_offset_bytes, partition_offset_bytes + partition_size_bytes)`.
    - Dirty JBD2 journals / `EXT2_ERROR_FS` must block RW mounts unless `--ro-fallback` or explicit `--force-dirty` is given.

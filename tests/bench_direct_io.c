@@ -1,6 +1,6 @@
 /*
- * Performance benchmark comparing standard ext2fs_file_read vs --direct-io
- * (lockless extent-based pread) across VFS and live WinFsp mount layers.
+ * Performance benchmark comparing standard ext2fs_file_read vs RO Fast I/O
+ * (lockless extent-based pread, formerly --direct-io) across VFS and live WinFsp mount layers.
  */
 
 #include "vfs/ext4_vfs.h"

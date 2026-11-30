@@ -157,7 +157,7 @@ namespace ZeroExt4.Gui.Services
                     }
                     if (!req.EnableDirectIo)
                     {
-                        args.Add("--no-direct-io");
+                        args.Add("--no-ro-fast-io");
                     }
                     break;
 
@@ -181,7 +181,7 @@ namespace ZeroExt4.Gui.Services
                 default:
                     if (!req.EnableDirectIo)
                     {
-                        args.Add("--no-direct-io");
+                        args.Add("--no-ro-fast-io");
                     }
                     break;
             }

@@ -602,13 +602,13 @@ int ext4_vfs_mount(const ext4_mount_config_t *cfg, ext4_vfs_ctx_t **out_ctx) {
 
     if (cfg->enable_direct_io && cfg->disable_direct_io) {
         ext4_log(EXT4_LOG_ERROR,
-                 "Cannot specify both --direct-io and --no-direct-io.");
+                 "Cannot specify both --ro-fast-io and --no-ro-fast-io.");
         return -EINVAL;
     }
 
     if (cfg->enable_direct_io && !lower_ro) {
         ext4_log(EXT4_LOG_ERROR,
-                 "Direct extent I/O (--direct-io) is only supported in Read-Only (default) or --overlay mode.");
+                 "RO Fast I/O (--ro-fast-io) is only supported in Read-Only (default) or --overlay mode.");
         return -EINVAL;
     }
 
