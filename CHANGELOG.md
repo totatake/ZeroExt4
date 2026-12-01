@@ -7,23 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-01
+
 ### Added
-- `--ro` mount option to make Read-Only mode explicit (same behaviour as the default; mutually exclusive with `--rw`).
+- `--ro` mount option to make Read-Only mode explicit (same behaviour as the default; mutually exclusive with `--rw` and `--overlay`).
 - `--ro-fast-io` / `--no-ro-fast-io` mount options as the successor names of `--direct-io` / `--no-direct-io`, covering the default-on RO / `--overlay` extent-resolution read path (`src/cli/main.c`, `src/vfs/op_init.c`).
 - `ro_fast_io` field in the `--json-events` `mounted` event and `ro_fast_io=on|off` in the human-readable mount banner (the existing `direct_io` field is kept for compatibility).
-- New CTest suite `cli_options` (`tests/test_cli_options.c`, 2 test functions, 7 CTest suites / 60 functions total) verifying the new flag conflicts and the deprecated-alias behaviour of `zeroext4.exe mount`.
+- New CTest suite `cli_options` (`tests/test_cli_options.c`, 2 test functions, 7 CTest suites / 60 functions total) verifying the new flag conflicts (`--ro` + `--rw`, `--ro` + `--overlay`, RO fast-io flags with `--rw`, `--rw-fast-io` without `--rw`) and the deprecated-alias behaviour of `zeroext4.exe mount`.
+- `ext4_extent_extract_range()` and `ext4_extent_map_reset_stack()` (`src/extent/extent_map.{h,c}`) for stack-friendly (`inline_runs[8]`) range-limited extent extraction (`O(tree depth + runs in range)`), with 20-extent fragmented + sparse-hole unit coverage in `tests/test_extent_and_overlay.c`.
 
 ### Changed
 - Consolidated the duplicated extent-tree walk / data read-write helpers into `src/extent/extent_walk.{h,c}` shared by `src/vfs/op_read.c`, `src/vfs/op_write.c` and `src/extent/extent_map.c`.
-- `--rw --rw-fast-io` reads now resolve file data through the shared `ext4_extent_extract()` / `ext4_extent_pread_cached()` layer instead of a separate run-collection loop in `src/vfs/op_read.c`.
-- GUI mount arguments now pass `--no-ro-fast-io` instead of the deprecated `--no-direct-io` (`gui/ZeroExt4.Gui/Services/ZeroExt4ArgBuilder.cs`), and GUI labels / logs use the "RO Fast I/O" wording.
+- `--rw --rw-fast-io` reads now resolve file data through the shared `ext4_extent_extract_range()` / `ext4_extent_pread_cached()` layer (`src/vfs/op_read.c`), eliminating per-read heap allocations for typical reads (`<= 8` runs) and redundant `ext2fs_read_inode_full()` calls.
+- GUI mount arguments now pass `--no-ro-fast-io` instead of the deprecated `--no-direct-io` (`gui/ZeroExt4.Gui/Services/ZeroExt4ArgBuilder.cs`), GUI labels / logs use the "RO Fast I/O" wording, and the `RO Fast I/O` option is hidden when Read-Write mode is selected (`gui/ZeroExt4.Gui/Views/MainWindow.xaml`).
 
 ### Deprecated
 - `--direct-io` and `--no-direct-io` are now compatibility aliases of `--ro-fast-io` / `--no-ro-fast-io`. They remain accepted and print a deprecation warning on stderr; they will be removed in a future major release.
 
 ### Documentation
 - Added [ADR-0015](docs/adr/0015-extent-resolution-single-layer-and-fast-io-options.md) recording the extent-resolution single-layer consolidation and the `--ro` / `--rw` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io` option scheme, and amended [ADR-0012](docs/adr/0012-lockless-direct-extent-io-ro-overlay-default.md) accordingly.
-- Synchronized the "RO Fast I/O" wording across `docs/architecture.md`, `docs/design/detailed-design.md`, `docs/roadmap.md`, `docs/testing.md`, `docs/overview.md` and the performance / comparison / trace reports, and added post-consolidation same-host A/B benchmark tables to [performance-evaluation.md](docs/reports/performance-evaluation.md).
+- Synchronized the "RO Fast I/O" wording and updated `2026-12-01` full-suite benchmark results (WinFsp 4-mode live mount, VFS single-layer RO/RW, and 5-way same-NVMe SSD comparison) across `README.md`, `README.ja.md`, `docs/overview.md`, and [performance-evaluation.md](docs/reports/performance-evaluation.md), and fixed the `ZeroExt4 (Default FastIO)` summary lookup key in `scripts/bench_compare_ssd.ps1`.
 
 ## [0.11.2] - 2026-11-29
 
@@ -193,7 +196,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Implemented lockless Direct Extent I/O engine (`src/extent/`, enabled by default for Read-Only and `--overlay`), non-destructive NTFS Overlay VFS (`--overlay` with `.wh.__ext4_lower_id` lower-volume guard), Dirty Journal safety protection, and `UmFileContextIsUserContext2 = 1` per-open handle context tracking.
 - Added Direct I/O benchmark tool (`tests/bench_direct_io.c`) and same-SSD NTFS / ZeroExt4 / WSL2 comparison suite (`scripts/bench_compare_ssd.ps1`).
 
-[Unreleased]: https://github.com/totatake/ZeroExt4/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/totatake/ZeroExt4/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/totatake/ZeroExt4/compare/v0.11.2...v0.12.0
 [0.11.2]: https://github.com/totatake/ZeroExt4/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/totatake/ZeroExt4/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/totatake/ZeroExt4/compare/v0.10.2...v0.11.0

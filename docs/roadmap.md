@@ -1,6 +1,6 @@
 # ロードマップ
 
-本書は **ZeroExt4**（`v0.11.2` 時点：`zeroext4.exe` ユーザー空間ドライバ／CLI ＆ `ZeroExt4Gui.exe` デスクトップアプリ）の完了済みマイルストーンと、今後の安全強化・運用性向上・ext4 互換性拡充のロードマップを管理するものである。詳細な変更履歴は [CHANGELOG.md](../CHANGELOG.md) を参照されたい。
+本書は **ZeroExt4**（`v0.12.0` 時点：`zeroext4.exe` ユーザー空間ドライバ／CLI ＆ `ZeroExt4Gui.exe` デスクトップアプリ）の完了済みマイルストーンと、今後の安全強化・運用性向上・ext4 互換性拡充のロードマップを管理するものである。詳細な変更履歴は [CHANGELOG.md](../CHANGELOG.md) を参照されたい。
 
 ---
 
@@ -24,6 +24,7 @@
 | `v0.11.0` | 2026-11-28 | **Phase 1〜3 完了**: Overlay v2 識別子・非空未識別フォルダ拒否・`inspect` 拡張診断／`doctor`（GUI Dirty 時 RW 自動抑止含む）、`overlay status/diff/validate/export/reset`・O(1) 双方向ハッシュマップ＆決定論的 inode・WinFsp Reparse Point symlink・Windows 予約名／大小文字衝突ガード・ケースのみリネーム修正、未対応 ext4 機能明示検出＆`--ignore-csum-errors`・非破壊 4 パス診断 `fsck-lite`・既定 `--rw` ステートレス方針明確化・POSIX UID/GID/パーミッション設定（CLI/GUI・ブラウザ `UID:GID` 表示含む、CTest 54 関数・GUI 12 テスト）・性能評価レポート `v0.11.0` 全項目再計測 |
 | `v0.11.1` | 2026-11-28 | ケース非区別環境での実ディレクトリ／自己参照 symlink 共存時のオープン不具合修正（`dentry_cache` 衝突ガード・Overlay `lower_ino` 分離・Copy-up 後実表記解決）、リリースアーカイブへ [利用ガイド](guides/usage.md) 同梱（CTest 57 関数・GUI 12 テスト） |
 | `v0.11.2` | 2026-11-29 | CI `--overlay` における祖先ディレクトリ・既存 leaf の 3 段優先順位ケース正規化（[ADR-0014](adr/0014-overlay-ancestor-case-normalization.md)：`Upper NTFS > Lower ext4 > 要求表記`、`rename` 宛先 leaf 保持・`test_overlay_ancestor_case_normalization` 追加・CTest 58 関数／GUI 12 テスト）、Phase 4〜5 ロードマップ具体化 |
+| `v0.12.0` | 2026-12-01 | エクステント配置解決の単一レイヤー化（[ADR-0015](adr/0015-extent-resolution-single-layer-and-fast-io-options.md)：`src/extent/extent_walk.{h,c}` 集約、`--rw --rw-fast-io` の範囲限定＋スタック優先抽出 `ext4_extent_extract_range()` ＆ `ext4_extent_pread_cached()` 統合）、マウントオプション体系の対称化（`--ro` / `--ro-fast-io` / `--no-ro-fast-io` 正規化、`--direct-io` / `--no-direct-io` 非推奨互換エイリアス化、JSON `ro_fast_io` 併記、GUI RW モード時の `RO Fast I/O` 非表示化）、`cli_options` スイート追加（CTest 7 スイート 60 関数・GUI 12 テスト）、[性能評価レポート](reports/performance-evaluation.md) `v0.12.0` 全項目再計測 |
 
 ---
 
