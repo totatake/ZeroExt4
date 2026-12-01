@@ -67,6 +67,14 @@ static int test_direct_extent_deep_tree_and_holes(void) {
     TEST_ASSERT_EQ_INT(-EINVAL, ext4_vfs_mount(&cfg, &ctx));
     TEST_ASSERT(ctx == NULL);
 
+    /* 1c. RW mount with disable_direct_io must be rejected (-EINVAL) */
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.source_path = img_path;
+    cfg.read_only = 0;
+    cfg.disable_direct_io = 1;
+    TEST_ASSERT_EQ_INT(-EINVAL, ext4_vfs_mount(&cfg, &ctx));
+    TEST_ASSERT(ctx == NULL);
+
     /* 2. RW mount automatically disables extent_cache */
     memset(&cfg, 0, sizeof(cfg));
     cfg.source_path = img_path;

@@ -1218,6 +1218,14 @@ static int cmd_mount(int argc, char **argv) {
         return 1;
     }
 
+    if (ro_mode && overlay_dir && overlay_dir[0] != '\0') {
+        const char *msg = "Error: --ro and --overlay cannot be used together "
+                          "(--overlay writes to the NTFS upperdir while keeping lower ext4 read-only).";
+        fprintf(stderr, "%s\n", msg);
+        emit_mount_error_json(json_events, "args", -EINVAL, msg);
+        return 1;
+    }
+
     if (ro_fast_io && no_ro_fast_io) {
         const char *msg = "Error: --ro-fast-io and --no-ro-fast-io cannot be used together.";
         fprintf(stderr, "%s\n", msg);

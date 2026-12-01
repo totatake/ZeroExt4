@@ -612,6 +612,12 @@ int ext4_vfs_mount(const ext4_mount_config_t *cfg, ext4_vfs_ctx_t **out_ctx) {
         return -EINVAL;
     }
 
+    if (cfg->disable_direct_io && !lower_ro) {
+        ext4_log(EXT4_LOG_ERROR,
+                 "RO Fast I/O (--no-ro-fast-io) is only supported in Read-Only (default) or --overlay mode.");
+        return -EINVAL;
+    }
+
     if (cfg->enable_rw_fast_io && lower_ro) {
         ext4_log(EXT4_LOG_ERROR,
                  "--rw-fast-io is only supported in direct Read-Write (--rw) mode.");

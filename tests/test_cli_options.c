@@ -117,6 +117,16 @@ static int test_cli_option_conflicts(void) {
     TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
     TEST_ASSERT(strstr(out, "--rw-fast-io is only supported with --rw") != NULL);
 
+    /* 6. --ro and --overlay are mutually exclusive */
+    snprintf(args, sizeof(args),
+             "mount --source \"%s\" --mountpoint Z: --ro --overlay C:\\dummy_upper --json-events",
+             g_cli_missing_src);
+    rc = run_cli(out, sizeof(out), args);
+    TEST_ASSERT_EQ_INT(1, rc);
+    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
+    TEST_ASSERT(strstr(out, "--ro and --overlay cannot be used together") != NULL);
+
     return 0;
 }
 
