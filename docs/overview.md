@@ -33,21 +33,21 @@ Windows から Linux (ext4) 上の巨大なデータ（例：AI モデル、学�
 flowchart LR
     App["Windows アプリ / mmap (LM Studio / llama.cpp 等)"]
 
-    subgraph WSL["WSL2 9P 経路 (Warm 197 MB/s)"]
+    subgraph WSL["WSL2 9P 経路 (Warm 193 MB/s)"]
         direction LR
         W1["Windows 9P リダイレクタ"] --> W2["HVSocket (VM境界 RPC)"] --> W3["Linux Kernel + PageCache"] --> W4["仮想ディスク / NVMe"]
     end
 
-    subgraph Naive["素朴な libext2fs + WinFsp 実装 (Cold 75 MB/s)"]
+    subgraph Naive["素朴な libext2fs + WinFsp 実装 (Cold 69 MB/s)"]
         direction LR
         N1["winfsp-x64.sys"] --> N2["FspRead 往復"] --> N3["ext2fs_file_read\n(4KB 分割 + 単一ロック)"] --> N4["同期 ReadFile\n(FileObject->Lock 直列化 QD=1)"]
     end
 
     subgraph ZeroExt4Path["ZeroExt4 2-Tier バイパス経路"]
         direction TB
-        ZSys["winfsp-x64.sys (MS 署名済 FSD)"]
+        ZSys["winfsp-x64.sys (ローカル FSD / VM 境界なし)"]
         ZHot["Hot/Warm 経路: NT Cache Manager (CcCopyRead)\nFileInfoTimeout=INFINITE によりユーザー空間ゼロ通過\n=> 10,536 MB/s / 258,023 IOPS"]
-        ZCold["Cold/Unbuf 経路: Handle Extent キャッシュ O(log N) 二分探索\n+ FILE_FLAG_OVERLAPPED + FLS 並列一括直読\n=> 実 SSD 1,386 MB/s (VFS 8T 30,574 MB/s)"]
+        ZCold["Cold/Unbuf 経路: RO Fast I/O 連続エクステント一括物理直読\n(4KB 分割・fs_lock 回避 + FILE_FLAG_OVERLAPPED 並列 I/O)\n=> 実 SSD 1,386 MB/s (VFS 8T 30,574 MB/s)"]
         ZSys -->|"2回目以降 (キャッシュヒット)"| ZHot
         ZSys -->|"初回 / UNBUF"| ZCold
     end
@@ -73,8 +73,8 @@ sequenceDiagram
 
     App->>Kern: ReadFile 1 MB (ZeroExt4 L:)
     Kern->>Ext: FspRead(Offset, 1 MB)
-    Ext->>Ext: cached_extents 二分探索 O(log N) (ファイル開放後ロック不要)
-    Ext->>SSD: ReadFile(FILE_FLAG_OVERLAPPED) で連続エクステント一括直読
+    Ext->>Ext: 連続エクステント範囲を解決（fs_lock 非保持・キャッシュ済マップ O(log N)）
+    Ext->>SSD: 4KB 分割を回避し ReadFile(FILE_FLAG_OVERLAPPED) で 1 MB 一括物理直読
     SSD-->>Ext: 1,386 MB/s (物理 NVMe SSD 実測)
     Ext-->>App: 返却 (VFS 単体 8 スレッド時は 30.6 GB/s)
 
@@ -97,7 +97,7 @@ sequenceDiagram
 1. **Hot / Warm バイパス（[winfsp_driver.c](../src/driver/winfsp_driver.c#L880-L885)）**:
    Read-Only マウント時に WinFsp の `FileInfoTimeout` 既定値を `(UINT32)-1` (`INFINITE`) に設定し、Windows NT カーネルの Cache Manager (`CcCopyRead`) / Memory Manager (`Mm`) と完全に協調させます。これにより 2 回目以降の読取では `FspRead` コールバック呼び出し自体が **99.3% 削減**（64 MB 計測時 `17,736` → `131` 回）され、`ZeroExt4` は **`10,535.7 MB/s`**（`Native NTFS` `10,263.5 MB/s` の `1.03x`、`4KB Rnd` も `1,007.9 MB/s` で `1.07x`）を達成します。
 2. **Cold / Unbuffered バイパス（[extent_map.c](../src/extent/extent_map.c), [op_read.c](../src/vfs/op_read.c)）**:
-   RO / `--overlay` 時の初回アクセスでは `ext2fs_file_read` の 4 KB 分割＋CRC/ブロックキャッシュ経路をバイパスし、`ext4_file_handle_t` に保持したエクステント配列へ `O(log N)` 二分探索を行い、`win32_io_pread_direct` で最大 1 MB（あるいは 64 MiB）単位の連続範囲を一括読み出しします。これにより同一 SSD の実物理ディスク直読でも **`1,386.2 MB/s`**（`--no-ro-fast-io` `69.3 MB/s` の **20.0 倍**、`WSL2 9P` の **10.89 倍**）に達します（`v0.10.1` 以降、既定の `--rw` / `--no-ro-fast-io` は安全性のため上流 `e2fsprogs` 準拠を維持し、`--rw --rw-fast-io` オプトイン時に同様のバッチ連続エクステント I/O を有効化します）。
+   RO / `--overlay` 時の初回アクセス（RO Fast I/O）では、上流 `ext2fs_file_read` の **4 KB ブロック単位分割・`fs_lock` 直列化・ブロックキャッシュ経由** をバイパスし、連続する ext4 エクステント範囲を `win32_io_pread_direct` により最大 1 MB（あるいは 64 MiB）単位の単一物理 `ReadFile` として一括直読します（配置解決も `ext4_file_handle_t` に保持したエクステント配列のロックレス `O(log N)` 二分探索で極小化）。これにより同一 SSD の実物理ディスク直読でも **`1,386.2 MB/s`**（`--no-ro-fast-io` `69.3 MB/s` の **20.0 倍**、`WSL2 9P` の **10.89 倍**）に達します（`v0.10.1` 以降、既定の `--rw` / `--no-ro-fast-io` は安全性のため上流 `e2fsprogs` 準拠を維持し、`--rw --rw-fast-io` オプトイン時に `extent_map` 配置解決を共用するバッチ連続エクステント I/O を有効化します）。
 
 ---
 
@@ -140,9 +140,9 @@ Linux デュアルブート環境や組込みイメージを Windows から扱�
 ## 3. 実践ユースケース
 
 ### 3.1 デュアルブート環境での巨大ローカル AI モデル共有（主軸：GGUF / Safetensors / ComfyUI / LM Studio）
-- **背景と課題**: Linux 側（PyTorch 学習・vLLM・Ollama・Hugging Face キャッシュ）でダウンロード・生成した 10 GB〜100 GB 超のモデルを Windows 側（LM Studio / `llama.cpp` / KoboldCpp / ComfyUI）でも使いたい場合、従来は「大容量 SSD にモデルを 2 重コピーする」か「WSL2 `\\wsl.localhost` 経由で `197 MB/s` の低速ロードに耐える」しかありませんでした。
+- **背景と課題**: Linux 側（PyTorch 学習・vLLM・Ollama・Hugging Face キャッシュ）でダウンロード・生成した 10 GB〜100 GB 超のモデルを Windows 側（LM Studio / `llama.cpp` / KoboldCpp / ComfyUI）でも使いたい場合、従来は「大容量 SSD にモデルを 2 重コピーする」か「WSL2 `\\wsl.localhost` 経由で `193 MB/s` の低速ロードに耐える」しかありませんでした。
 - **ZeroExt4 での解決**:
-  - コピー不要（SSD 容量節約）のまま、初回ロード **1.51 GB/s**、モデル再読込・コンテキスト再ロード時は **10.7 GB/s**（Native NTFS 同等以上）で `mmap` ページインが可能。
+  - コピー不要（SSD 容量節約）のまま、初回ロード **1.39 GB/s**、モデル再読込・コンテキスト再ロード時は **10.5 GB/s**（Native NTFS 同等以上）で `mmap` ページインが可能。
   - Windows 側のツール（例：ComfyUI やインデックス作成ツール）がモデルと同じフォルダへ設定・ログ・サムネイルを書き込もうとしても、**`--overlay` モード**を使えば Linux 側の ext4 パーティションには一切触れず Windows NTFS 側だけに差分を逃がせます。
 - **推奨コマンド例**:
   ```powershell

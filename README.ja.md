@@ -8,24 +8,23 @@ Windows 11 / 10 向けの **`libext2fs` (`e2fsprogs`) + `WinFsp`** ベース高�
 
 ## 他手法との違い・実測ハイライト
 
+- **Warm 読取**: 最大 **`10.5 GB/s`** / **`258K IOPS`** — **WSL2 (`\\wsl.localhost`) 比 `55x〜70x`**・**Native NTFS 同等以上（`1.03x〜1.07x`）**
+- **Cold 実 SSD 直読**: **`1,386 MB/s`** — **上流 `libext2fs` 標準経路比 `20x`**・**WSL2 9P 比 `10.9x`**
+- **安全性**: ユーザー空間動作で **BSOD リスクゼロ**、さらに `--overlay` で ext4 を 1 バイトも書き換えず非破壊利用可能
+
 | 方式 | マウント形態 | Warm 読取 (`1MB` / `4KB Rnd`) | Cold 実 SSD (`1MB`) | 現代 ext4 対応 | BSOD リスク | 非破壊書込 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`ZeroExt4` (既定 RO / DIO)** | **◎ (`L:` 等)** | **`10,536` / `1,008 MB/s`**<br><sub>(`Native NTFS` 比 `1.03x〜1.07x`)</sub> | **`1,386 MB/s`** | **◎ (`libext2fs`)** | **ゼロ** | **◎ (`--overlay`)** |
+| **`ZeroExt4` (既定 RO / RO Fast I/O)** | **◎ (`L:` 等)** | **`10,536` / `1,008 MB/s`**<br><sub>(`Native NTFS` 比 `1.03x〜1.07x`)</sub> | **`1,386 MB/s`** | **◎ (`libext2fs`)** | **ゼロ** | **◎ (`--overlay`)** |
 | **WSL2 (`wsl --mount` + 9P)** | △ (`\\wsl.localhost`) | `193` / `18.3 MB/s`<br><sub>(`ZeroExt4` 比 `1/55〜1/70`)</sub> | `127 MB/s` | ◎ | 低（VM 要） | × |
 | **旧来のカーネル FSD (`Ext2Fsd` 等)** | ◎ | 高速 | 高速 | △〜× | **高** | × |
 | **商用ドライバ / 読取ビューア** | ◎ / × | 高速 / 複製要 | 高速 / 複製要 | ◎ / ○ | 中 / ゼロ | × |
 
-### 速さのしくみ（2-Tier I/O バイパス）
+### 速さのしくみ
 
-```mermaid
-flowchart LR
-    App["Windows アプリ / mmap (LM Studio / llama.cpp 等)"] --> Sys["winfsp-x64.sys (MS 署名済 FSD)"]
-    Sys -->|"2回目以降 / RO FileInfoTimeout=INFINITE"| Hot["NT Cache Manager (CcCopyRead)\nユーザー空間バイパス: 10.5 GB/s / 258K IOPS"]
-    Sys -->|"初回 / Unbuffered"| Cold["Handle Extent 二分探索 O(log N)\n+ FILE_FLAG_OVERLAPPED 並列直読: 1.39 GB/s"]
-    App -.->|"比較: WSL2 \\wsl.localhost"| Slow["9P / HVSocket VM 境界 RPC 往復\n193 MB/s (4KB Rnd 18.3 MB/s)"]
-```
-
-- 他手法との詳細比較・シーケンス図・ベンチマーク条件は **[技術概要・他手法比較・ユースケース](docs/overview.md)** および **[性能評価レポート](docs/reports/performance-evaluation.md)** を参照してください。
+- **連続エクステントの一括物理直読（4 KB 分割の回避 — Cold 実 SSD で 20 倍）**: 上流 `libext2fs` (`ext2fs_file_read`) は 4 KB ブロック単位で `bmap`・`fs_lock`・ブロックキャッシュを経由するため、物理 SSD 直読（`FILE_FLAG_NO_BUFFERING`）は `69.3 MB/s` に低下します。ZeroExt4 は連続する ext4 エクステントをまとめて 1 回の大きな物理 `ReadFile` として直読し、NVMe 本来の帯域（`1,386 MB/s`）を引き出します。
+- **`FILE_FLAG_OVERLAPPED`＋ロックレス並列 I/O（直列化の解消 — VFS 8T で 35.9 倍）**: `FILE_FLAG_OVERLAPPED`（FLS イベント再利用）で Windows カーネルの `FileObject->Lock` 直列化を解消し、I/O 実行中に `fs_lock` を保持しないため多スレッド読込でもスケールします（キャッシュ済みエクステントマップの `O(log N)` 解決で配置参照コストも最小化）。
+- **NT Cache Manager 協調とローカル直結（Warm `10.5 GB/s` — WSL2 9P 比 55〜70 倍）**: WSL2 (`\\wsl.localhost`) のような VM / 9P RPC 往復を伴わずローカルの WinFsp FSD として動作し、Read-Only 既定の `FileInfoTimeout = INFINITE` で OS ページキャッシュ（`CcCopyRead`）を有効化するため、2 回目以降はユーザー空間を経由せず Native NTFS 同等になります。
+- データパス比較図・シーケンス図・ベンチマーク条件は **[技術概要・他手法比較・ユースケース](docs/overview.md)** および **[性能評価レポート](docs/reports/performance-evaluation.md)** を参照してください。
 
 ## 主なユースケース
 
@@ -74,7 +73,7 @@ Chocolatey / 公式 `.msi` による導入や確認コマンドは [利用ガイ
 - **CLI 使用例**:
 
 ```powershell
-# ディスク / イメージ検査と Read-Only + Direct Extent I/O マウント（既定）
+# ディスク / イメージ検査と Read-Only + RO Fast I/O マウント（既定）
 zeroext4.exe list
 zeroext4.exe inspect test.img
 zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L:
