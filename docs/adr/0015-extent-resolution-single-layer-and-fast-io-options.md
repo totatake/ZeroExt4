@@ -62,14 +62,14 @@ RO 既定 ON / RW 既定 OFF という**モード依存の既定値**を 1 フ�
 | `--rw-fast-io` | 既定 OFF（experimental） | RW のバッチ連続エクステント読込／書込（**物理セクタバイパスは含まない**） | 変更なし |
 
 - 検証規則: `--ro` + `--rw`、`--ro-fast-io` + `--no-ro-fast-io`、RO 限定の fast-io フラグと `--rw` の併用、`--rw-fast-io` の `--rw` 以外での指定はすべて `-EINVAL`。
-- 破壊性: 低。`--direct-io` / `--no-direct-io` は受理継続し stderr に非推奨警告。既存スクリプト・GUI 設定（`GuiSettings.EnableDirectIo`）はエイリアスで動作継続。
+- 破壊性: `--direct-io` / `--no-direct-io` は当初非推奨エイリアスと位置付けた後、`v0.12.0` の正式リリース前に削除し、指定時は `-EINVAL` と新フラグ（`--ro-fast-io` / `--no-ro-fast-io`）への移行エラーメッセージを返す形とした（GUI は既に `--no-ro-fast-io` へ切替済み、GUI 設定ファイル上の `GuiSettings.EnableDirectIo` キーのみ後方互換を維持）。
 
 ## 3. 決定 (Decision)
 
 1. **案 B（共有 extent 解決レイヤー）を採用する**。配置解決は `ext4_extent_extract()` → `ext4_extent_map_t.runs[]` → `ext4_extent_resolve()` の単一経路とし、extent tree 走査・機能ガード・部分ブロック RMW は [src/extent/extent_walk.{h,c}](../../src/extent/extent_walk.c) と [src/extent/extent_map.{h,c}](../../src/extent/extent_map.c) に集約する。I/O 実行層のみ `use_block_cache` でモードを分離する（RO / Overlay 既定 = 物理セクタ直読、`--rw-fast-io` = `io_channel_read_blk64()`）。
 2. **案 C は採用しない**。書き込みモードで跨書き込み extent マップキャッシュを導入せず、`ext4_extent_cache_get/put/invalidate` は RO / Overlay 専用としたまま維持する。`ext4_extent_cache_invalidate()` への配線も行わない。将来この方針を変える場合は、stale 検出専用テストと Nightly CI（roadmap Phase 5A）を前提条件として ADR で再決定する。
 3. **案 C' を採用する**。`--rw-fast-io` の extent マップの寿命は 1 回の読みシーケンス内に限定し、`extent_cache` にもハンドルにも登録しない。
-4. **案 E を採用する**。`--ro` / `--ro-fast-io` / `--no-ro-fast-io` を正規名とし、`--direct-io` / `--no-direct-io` は 1 リリース周期以上で非推奨警告付きの互換エイリアスとして維持し、次メジャーで削除する。JSON 出力は互換のため既存 `direct_io` キーを維持し `ro_fast_io` を併記する。内部 C フィールド（`cfg.enable_direct_io` / `cfg.disable_direct_io` / `ctx->enable_direct_io`）の改名は段階的とし、本 Phase では行わない。
+4. **案 E を採用する**。`--ro` / `--ro-fast-io` / `--no-ro-fast-io` を正規名とし、旧 `--direct-io` / `--no-direct-io` は `v0.12.0` で削除（誤って無視されないよう明示 `-EINVAL` で拒否）する。JSON 出力は互換のため既存 `direct_io` キーを維持し `ro_fast_io` を併記する。内部 C フィールド（`cfg.enable_direct_io` / `cfg.disable_direct_io` / `ctx->enable_direct_io`）の改名は段階的とし、本 Phase では行わない。
 5. **ADR 番号の割り当てを確定する**。本 ADR を `ADR-0015`（fast-io 統合）とし、[roadmap §8.2](../roadmap.md#82-phase-5b--posix-互換境界の明確化) が予定していた POSIX 互換境界の ADR は `ADR-0016` 以降へ繰り下げる。
 
 ## 4. 結果と影響 (Consequences)
@@ -82,6 +82,6 @@ RO 既定 ON / RW 既定 OFF という**モード依存の既定値**を 1 フ�
   - `--rw-fast-io` の読みは、その後の改善として範囲限定・スタックバッファ優先抽出（`ext4_extent_extract_range()` / `inline_runs[8]`）を導入し、木探索コストを `O(木の深さ + 範囲内 run)` に抑えつつ通常読取（8 run 以下）のヒープ確保をゼロ化している（8 run 超の場合のみヒープへ昇格して読取終了時に即解放）。
   - RW では跨読み extent キャッシュを得られない。`--rw-fast-io` の既定昇格は roadmap Phase 5A の Nightly 検証基準を満たすか否かで判断する。
   - 内部フィールド名（`enable_direct_io` 等）と JSON `direct_io` キーは当面残る。GUI は `direct_io` を読み続け、未知の JSON プロパティは無視されるため `ro_fast_io` の追加は互換性を壊さない。
-  - `--direct-io` / `--no-direct-io` を削除する際は、GUI 設定ファイルの `EnableDirectIo` および既存スクリプトの移行案内が必要。
+  - `--direct-io` / `--no-direct-io` を指定する既存スクリプトは `--ro-fast-io` / `--no-ro-fast-io` への書換えが必要（GUI 設定ファイル内の `EnableDirectIo` プロパティは継続動作）。
 - **安全境界への影響**: なし。物理セクタバイパス（`win32_io_pread_direct()`）は Lower Read-Only 限定のまま（ADR-0012）、既定 `--rw` は完全ステートレス上流経路のまま、Dirty journal / `EXT2_ERROR_FS` の RW 拒否（ADR-0008）も変更なし。ロック階層（`mut_cs` → `rwlock` → `fs_lock` → `win32_io` シャード）と葉ロック規則も維持。
 - **関連する変更箇所**: [src/extent/extent_walk.h](../../src/extent/extent_walk.h), [src/extent/extent_walk.c](../../src/extent/extent_walk.c), [src/extent/extent_map.h](../../src/extent/extent_map.h), [src/extent/extent_map.c](../../src/extent/extent_map.c), [src/vfs/op_read.c](../../src/vfs/op_read.c), [src/vfs/op_write.c](../../src/vfs/op_write.c), [src/vfs/op_init.c](../../src/vfs/op_init.c), [src/cli/main.c](../../src/cli/main.c), [tests/test_cli_options.c](../../tests/test_cli_options.c), [gui/ZeroExt4.Gui/Services/ZeroExt4ArgBuilder.cs](../../gui/ZeroExt4.Gui/Services/ZeroExt4ArgBuilder.cs)

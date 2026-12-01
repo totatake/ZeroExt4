@@ -135,9 +135,8 @@ Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\WinFsp" -Name InstallDir
 - `--inherit-owner`: `--uid`/`--gid` 固定指定の代わりに、親（または `overlay` 時は最寄り下位祖先の）ディレクトリの UID/GID を新規作成エントリへ継承（`mount` / `write` / `mkdir` / `overlay diff`/`export` 対応）
 - `--fmode <octal>` / `--dmode <octal>`（オフライン `write`/`mkdir` では `--mode <octal>` も可）: 新規作成ファイル（既定 `0644`）および新規ディレクトリ（既定 `0755`）の 8 進数 POSIX パーミッションを指定（`0001..7777`、親が `setgid` ならディレクトリへ `02000` を自動継承）
 - `--ro`: Read-Only マウントを明示指定（既定と同じ動作。`--rw` とは併用不可）
-- `--ro-fast-io`: RO / `--overlay` 時の RO Fast I/O（エクステント配置解決経由の直接読み取り）を明示有効化（既定 ON のため通常不要、`--rw` とは併用不可。`--direct-io` の後継）
-- `--no-ro-fast-io`: RO / `--overlay` 時の既定 RO Fast I/O を無効化し、標準ブロックキャッシュ経路を使用（`--no-direct-io` の後継）
-- `--direct-io` / `--no-direct-io`: **非推奨**（それぞれ `--ro-fast-io` / `--no-ro-fast-io` の互換エイリアスとして受理継続、stderr に非推奨警告を表示）
+- `--ro-fast-io`: RO / `--overlay` 時の RO Fast I/O（エクステント配置解決経由の直接読み取り）を明示有効化（既定 ON のため通常不要、`--rw` とは併用不可）
+- `--no-ro-fast-io`: RO / `--overlay` 時の既定 RO Fast I/O を無効化し、標準ブロックキャッシュ経路を使用
 - `--cache-blocks <N>`: LRU ブロックキャッシュ数（既定 2048 ブロック = 8MB @ 4KB）
 - `--file-info-timeout <ms|infinite>`: WinFsp カーネルメタデータ／キャッシュ有効時間（RO 時は既定 `infinite`）
 - `--ro-fallback`: `--rw` 指定時に Dirty Journal 検出時へ RO 自動フォールバック

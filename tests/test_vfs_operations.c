@@ -985,7 +985,7 @@ static int test_rw_batched_extent_write_and_read_coherence(void) {
     DeleteFileA(img_path);
     TEST_ASSERT_EQ_INT(0, ext4_vfs_mkfs(img_path, 16ULL * 1024ULL * 1024ULL, "RWBATCH"));
 
-    /* --rw + --direct-io must still be rejected with -EINVAL */
+    /* --rw + --ro-fast-io must still be rejected with -EINVAL */
     memset(&cfg, 0, sizeof(cfg));
     cfg.source_path = img_path;
     cfg.read_only = 0;

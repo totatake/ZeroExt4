@@ -126,7 +126,7 @@ static int test_direct_extent_deep_tree_and_holes(void) {
     ext4_vfs_unmount(ctx);
     ctx = NULL;
 
-    /* Verify exact match when disabling direct_io (--no-direct-io) on RO mount */
+    /* Verify exact match when disabling RO Fast I/O (--no-ro-fast-io) on RO mount */
     {
         uint8_t cmp_buf[8192];
         uint32_t r2 = 0;

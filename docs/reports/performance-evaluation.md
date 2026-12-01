@@ -12,7 +12,7 @@
 `v0.10.0` ではバッチ連続エクステント読込を一時的に標準経路へ組み込んでいたため、`v0.10.0` 当時の計測では標準経路側にもその効果が含まれていた。`v0.10.1` 以降では安全性と責務分離のため、バッチ連続エクステント読込／書込を **`--rw --rw-fast-io` オプトイン専用** へ分離し、RO 標準経路および既定 `--rw` は上流 `e2fsprogs` (`ext2fs_file_read`/`write`) 準拠へ戻している。本書では誤認を防ぐため、最新コードで全項目を再計測のうえ以下の 4 モードを厳密に区別して表記する。
 
 > [!NOTE]
-> [`ADR-0015`](../adr/0015-extent-resolution-single-layer-and-fast-io-options.md) により、RO 既定の Direct Extent I/O を示す CLI フラグは `--direct-io` / `--no-direct-io` から **`--ro-fast-io` / `--no-ro-fast-io`** へ改称した（旧名は非推奨として受理継続）。本書の各表はすべて `ADR-0015` 統合および範囲限定・スタック優先抽出 (`ext4_extent_extract_range()`) 適用後の `2026-12-01` 再計測値である。`zeroext4_bench.exe` 内のモード見出しにある `--no-direct-io` / `enable_direct_io=0` は `--no-ro-fast-io` と同一経路を指す。
+> [`ADR-0015`](../adr/0015-extent-resolution-single-layer-and-fast-io-options.md) により、RO 既定の Direct Extent I/O は **`--ro-fast-io` / `--no-ro-fast-io`**（「RO Fast I/O」）へ改称され、旧 `--direct-io` / `--no-direct-io` は `v0.12.0` で削除された（指定時は `-EINVAL` で拒否）。本書の各表はすべて `ADR-0015` 統合および範囲限定・スタック優先抽出 (`ext4_extent_extract_range()`) 適用後の `2026-12-01` 再計測値である。
 
 | 表記 / CLI フラグ | モード | 内部 I/O 経路 | `--rw-fast-io` | WinFsp `FileInfoTimeout` 既定 |
 | :--- | :--- | :--- | :---: | :--- |
@@ -60,7 +60,7 @@
 
 320 MB ext4 イメージ上の 256 MB 連続ファイル `W:\model.gguf` に対し、`zeroext4.exe mount` の全 4 モード（RO `--no-ro-fast-io` / RO 既定 RO Fast I/O ON / `--rw` 既定 / `--rw --rw-fast-io`）を同一条件で実測した結果は以下の通り。
 
-| ワークロード | RO `--no-ro-fast-io`<br><sub>(`e2fsprogs` / `fast-io` なし)</sub> | RO 既定<br><sub>(RO Fast I/O ON / `fast-io` なし)</sub> | `--rw` 既定<br><sub>(`e2fsprogs` / `fast-io` なし)</sub> | `--rw --rw-fast-io`<br><sub>(バッチ連続 I/O)</sub> |
+| ワークロード | RO `--no-ro-fast-io`<br><sub>(`e2fsprogs` 標準経路)</sub> | RO 既定<br><sub>(`--ro-fast-io` / RO Fast I/O ON)</sub> | `--rw` 既定<br><sub>(`e2fsprogs` 標準経路)</sub> | `--rw --rw-fast-io`<br><sub>(バッチ連続 I/O)</sub> |
 | :--- | ---: | ---: | ---: | ---: |
 | `UNBUF SEQ (1024KB)` | `0.374 s` / `684.6 MB/s`<br><sub>(`685 IOPS`)</sub> | `0.091 s` / **`2,801.9 MB/s`**<br><sub>(`2802 IOPS` / RO Std 比 **4.09x**)</sub> | `0.361 s` / `709.0 MB/s`<br><sub>(`709 IOPS`)</sub> | `0.093 s` / **`2,738.4 MB/s`**<br><sub>(`2738 IOPS` / RW 既定比 **3.86x**)</sub> |
 | `UNBUF SEQ (64KB)` | `0.405 s` / `631.7 MB/s`<br><sub>(`10107 IOPS`)</sub> | `0.133 s` / **`1,929.1 MB/s`**<br><sub>(`30865 IOPS` / RO Std 比 **3.05x**)</sub> | `0.394 s` / `649.6 MB/s`<br><sub>(`10393 IOPS`)</sub> | `0.142 s` / **`1,806.9 MB/s`**<br><sub>(`28910 IOPS` / RW 既定比 **2.78x**)</sub> |
@@ -68,19 +68,19 @@
 | `CACHED SEQ (1024KB)`<br><sub>(Cold)</sub> | `0.398 s` / `643.4 MB/s`<br><sub>(`643 IOPS`)</sub> | `0.076 s` / **`3,381.9 MB/s`**<br><sub>(`3382 IOPS` / RO Std 比 **5.26x**)</sub> | `0.362 s` / `707.8 MB/s`<br><sub>(`708 IOPS`)</sub> | `0.093 s` / **`2,756.1 MB/s`**<br><sub>(`2756 IOPS` / RW 既定比 **3.89x**)</sub> |
 
 - **ポイント**:
-  - `RO --no-ro-fast-io` と `--rw` 既定はいずれも上流 `ext2fs_file_read` 経路（`--rw-fast-io` 無効）を通るため、`UNBUF SEQ (1024KB)` は **`684.6〜709.0 MB/s`** と同水準になる。
-  - **RO 既定（RO Fast I/O ON, `--rw-fast-io` 不使用）** は `UNBUF SEQ (1024KB)` で **`2,801.9 MB/s`（4.09x）**、`CACHED SEQ (1024KB)`（Cold）で **`3,381.9 MB/s`（5.26x）** と全モード中最速を記録する。
+  - `RO --no-ro-fast-io` と `--rw` 既定はいずれも上流 `ext2fs_file_read` 経路を通るため、`UNBUF SEQ (1024KB)` は **`684.6〜709.0 MB/s`** と同水準になる。
+  - **RO 既定（RO Fast I/O ON）** は `UNBUF SEQ (1024KB)` で **`2,801.9 MB/s`（4.09x）**、`CACHED SEQ (1024KB)`（Cold）で **`3,381.9 MB/s`（5.26x）** と全モード中最速を記録する。
   - **`--rw --rw-fast-io`** をオプトインした場合は、`UNBUF SEQ (1024KB)` で **`2,738.4 MB/s`（既定 `--rw` 比 3.86x）**、`CACHED SEQ (1024KB)`（Cold）で **`2,756.1 MB/s`（3.89x）** へ高速化される（`v0.10.0` 当時に標準経路側で `2,739.8 MB/s` と計測されていたのは、当時の標準経路にこのバッチ並列読込が組み込まれていたためである）。
 
 ---
 
 ### 2.2 VFS 単体層（インプロセス測定、`zeroext4_bench.exe`、`2026-12-01` 再計測）
 
-#### (A) Read-Only 経路比較：`--no-ro-fast-io` (`enable_direct_io=0`) vs 既定 RO Fast I/O ON (`enable_direct_io=1`)
+#### (A) Read-Only 経路比較：`--no-ro-fast-io`（標準経路） vs 既定 RO Fast I/O ON
 
-※ 両列とも RO マウントであり、`--rw-fast-io` は**不使用**（`zeroext4_bench.exe` 引数なし実行）。対象 extent 構成: `/model.gguf` `runs=1`, `/frag.bin` `runs=65`。
+※ 両列とも RO マウント比較（`zeroext4_bench.exe` 引数なし実行）。対象 extent 構成: `/model.gguf` `runs=1`, `/frag.bin` `runs=65`。
 
-| ワークロード | `enable_direct_io=0`<br><sub>(`--no-ro-fast-io` / 上流 `ext2fs_file_read`)</sub> | `enable_direct_io=1`<br><sub>(RO 既定 RO Fast I/O ON)</sub> | 速度比 (Fast I/O / Std) |
+| ワークロード | RO `--no-ro-fast-io`<br><sub>(上流 `ext2fs_file_read` 標準経路)</sub> | RO 既定<br><sub>(`--ro-fast-io` / RO Fast I/O ON)</sub> | 速度比 (Fast I/O / Std) |
 | :--- | ---: | ---: | ---: |
 | `1T Seq  64KB /model.gguf (512MB)` | `0.560 s` / `914.2 MB/s` (`14628 IOPS`, `68.36 us/op`) | `0.091 s` / **`5,614.9 MB/s`** (`89839 IOPS`, `11.13 us/op`) | **6.14x** |
 | `1T Seq   1MB /model.gguf (1024MB)` | `1.119 s` / `915.2 MB/s` (`915 IOPS`, `1092.66 us/op`) | `0.133 s` / **`7,714.4 MB/s`** (`7714 IOPS`, `129.63 us/op`) | **8.43x** |
@@ -123,13 +123,13 @@
 | OS / WSL2 | `Windows 10 Pro 26H2 (Build 26300)` / `WSL 2.3.26.0` (`Ubuntu`, `Kernel 5.15.167.4-microsoft-standard-WSL2`) |
 | 対象 SSD | `Disk 3 [INTEL SSDPEKNU512GZ]` (`Bus=NVMe`, `Media=SSD`, `476.9 GB`, `C:`) |
 | テストデータ | 決定論的非ゼロ 512 MB 連続ファイル（NTFS: `native_model.gguf`, ext4: `/model.gguf` `Runs=4`） |
-| 比較 5 バックエンド | ① `Native NTFS` / ② `ZeroExt4 RO --no-ro-fast-io` (上流 `e2fsprogs` 標準経路 / `fast-io` なし) / ③ `ZeroExt4 RO 既定` (RO Fast I/O ON / `fast-io` なし) / ④ `WSL2 9P (\\wsl.localhost)` / ⑤ `WSL2 Linux Kernel (Ref)`（WSL2 内直接アクセス） |
+| 比較 5 バックエンド | ① `Native NTFS` / ② `ZeroExt4 RO --no-ro-fast-io` (上流 `e2fsprogs` 標準経路) / ③ `ZeroExt4 RO 既定` (RO Fast I/O ON) / ④ `WSL2 9P (\\wsl.localhost)` / ⑤ `WSL2 Linux Kernel (Ref)`（WSL2 内直接アクセス） |
 | Cold / Unbuf 条件 | Windows 側: `FILE_FLAG_NO_BUFFERING` / WSL2 側: 各測定前に `sync && echo 3 > /proc/sys/vm/drop_caches`＋Linux 直接測定は `O_DIRECT` |
 | Warm / Cached 条件 | `warm` 指定により計測前に 1 MB 単位で全 512 MB を 1 周先読みしシークバック後に計測（4KB ランダムは 16,384 ops = 64 MB） |
 
 #### 横並びサマリー（MB/s）
 
-| Workload | Native NTFS | `ZeroExt4 Std`<br><sub>(RO `--no-ro-fast-io` / `fast-io` なし)</sub> | `ZeroExt4 Fast I/O`<br><sub>(RO 既定 / `fast-io` なし)</sub> | WSL2 9P | WSL2 Kernel (Ref) |
+| Workload | Native NTFS | `ZeroExt4 Std`<br><sub>(RO `--no-ro-fast-io` / 標準経路)</sub> | `ZeroExt4 RO Fast I/O`<br><sub>(RO 既定 / `--ro-fast-io`)</sub> | WSL2 9P | WSL2 Kernel (Ref) |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `Cold/Unbuf Seq 1024KB` | `2,093.5` | `78.6` | **`1,513.6`** | `156.7` | `1,509.7` |
 | `Cold/Unbuf Seq 64KB` | `1,073.1` | `78.5` | **`668.3`** | `106.1` | `398.0` |
@@ -150,14 +150,14 @@
    - `CACHED-WARM SEQ (1024KB)`: `0.052 s` / `9795.7 MB/s` (`9796 IOPS`)
    - `CACHED-WARM SEQ (64KB)`: `0.086 s` / `5975.9 MB/s` (`95615 IOPS`)
    - `CACHED-WARM RND (4KB)`: `0.066 s` / `968.5 MB/s` (`247934 IOPS`)
-2. **`ZeroExt4` (RO `--no-ro-fast-io` 上流 `e2fsprogs` 標準経路 / `fast-io` なし, `\\.\PhysicalDrive4` → `W:`)**:
+2. **`ZeroExt4` (RO `--no-ro-fast-io` 上流 `e2fsprogs` 標準経路, `\\.\PhysicalDrive4` → `W:`)**:
    - `UNBUF SEQ (1024KB)`: `6.517 s` / `78.6 MB/s` (`79 IOPS`)
    - `UNBUF SEQ (64KB)`: `6.518 s` / `78.5 MB/s` (`1257 IOPS`)
    - `UNBUF RND (4KB)`: `1.844 s` / `34.7 MB/s` (`8884 IOPS`)
    - `CACHED-WARM SEQ (1024KB)`: `0.050 s` / `10158.7 MB/s` (`10159 IOPS`)
    - `CACHED-WARM SEQ (64KB)`: `0.058 s` / `8790.6 MB/s` (`140649 IOPS`)
    - `CACHED-WARM RND (4KB)`: `0.062 s` / `1027.1 MB/s` (`262949 IOPS`)
-3. **`ZeroExt4` (RO 既定 RO Fast I/O ON / `fast-io` なし, `\\.\PhysicalDrive4` → `W:`)**:
+3. **`ZeroExt4` (RO 既定 RO Fast I/O ON, `\\.\PhysicalDrive4` → `W:`)**:
    - `UNBUF SEQ (1024KB)`: `0.338 s` / `1513.6 MB/s` (`1514 IOPS`)
    - `UNBUF SEQ (64KB)`: `0.766 s` / `668.3 MB/s` (`10693 IOPS`)
    - `UNBUF RND (4KB)`: `1.699 s` / `37.7 MB/s` (`9645 IOPS`)
@@ -197,16 +197,16 @@
 
 1. **`FILE_FLAG_OVERLAPPED` と並列 I/O による多スレッド 4 KB 性能**:
    - RO Fast I/O 側の `8T Rnd 4KB` は `/model.gguf` **`1,270.7 MB/s`**・断片化 `/frag.bin` **`1,282.0 MB/s` (`328,198 IOPS`)** を安定して維持している。
-   - 上流 `ext2fs_file_read` 準拠（`enable_direct_io=0`）では `/model.gguf` `511.3 MB/s`・`/frag.bin` `383.3 MB/s` となるため、RO / `--overlay` での既定 RO Fast I/O ON がそれぞれ **2.49x〜3.34x** の優位性を持つ。さらに `--rw --rw-fast-io` では範囲限定＋スタック配列化により `8T Rnd 4KB` **`2,117.9 MB/s`（`542,192 IOPS`、既定 `--rw` 比 4.36x）** に到達している。
+   - 上流 `ext2fs_file_read` 準拠（RO `--no-ro-fast-io` 標準経路）では `/model.gguf` `511.3 MB/s`・`/frag.bin` `383.3 MB/s` となるため、RO / `--overlay` での既定 RO Fast I/O ON がそれぞれ **2.49x〜3.34x** の優位性を持つ。さらに `--rw --rw-fast-io` では範囲限定＋スタック配列化により `8T Rnd 4KB` **`2,117.9 MB/s`（`542,192 IOPS`、既定 `--rw` 比 4.36x）** に到達している。
 2. **WinFsp 実マウント時の 4 KB 非バッファランダム性能**:
    - WinFsp 経由の `UNBUF RND (4KB)` はカーネル〜ユーザー空間ディスパッチ費用や NVMe 4 KB 非バッファ遅延が支配的となるため、RO Fast I/O ON/OFF の差は緩やか（実 SSD `37.7` vs `34.7 MB/s`、`.img` `161.2` vs `144.1 MB/s`）である。ただし通常のキャッシュ有効（`CACHED-WARM`）利用では NT Cache Manager により **`1,019.8 MB/s` (`261,060 IOPS`)** に達する。
 
 ### 3.3 同一 SSD 5 方式比較から得られた技術的知見・Step 1〜4 および最新分離の効果
 
 1. **実ブロックデバイス直読（Cold / Unbuffered）で RO 既定 RO Fast I/O は `--no-ro-fast-io` 比 19.3x・`WSL2 9P` 比 9.7x**:
-   - `Cold/Unbuf Seq 1024KB`: `ZeroExt4 Fast I/O`（RO 既定・`--rw-fast-io` 不使用）**`1,513.6 MB/s`**（`ZeroExt4 Std` `--no-ro-fast-io` `78.6 MB/s` の **19.26x**、`WSL2 9P` `156.7 MB/s` の **9.66x**、`Native NTFS` `2,093.5 MB/s` の **72.3%**、`WSL2 Linux Kernel` `1,509.7 MB/s` の **1.00x（同等）**）。なお `v0.10.0` で一時的に標準経路側で `1,433.5 MB/s` が出ていたのはバッチ並列読込が標準経路にも効いていたためであり、現在の `--no-ro-fast-io` は純粋な上流 `e2fsprogs` 4 KB 分割経路（`78.6 MB/s`）となっている。
-   - `Cold/Unbuf Seq 64KB`: `ZeroExt4 Fast I/O` **`668.3 MB/s`**（`ZeroExt4 Std` `78.5 MB/s` の **8.51x**、`WSL2 9P` `106.1 MB/s` の **6.30x**、`WSL2 Linux Kernel` `398.0 MB/s` の **1.68x**）。
-   - `Cold/Unbuf Rnd 4KB`: `ZeroExt4 Fast I/O` **`37.7 MB/s` (`9,645 IOPS`)**（`WSL2 9P` `9.5 MB/s` の **3.97x**、`WSL2 Linux Kernel` `21.8 MB/s` の **1.73x**、`ZeroExt4 Std` `34.7 MB/s` の **1.09x**）。
+   - `Cold/Unbuf Seq 1024KB`: `ZeroExt4 RO Fast I/O`（RO 既定）**`1,513.6 MB/s`**（`ZeroExt4 Std` `--no-ro-fast-io` `78.6 MB/s` の **19.26x**、`WSL2 9P` `156.7 MB/s` の **9.66x**、`Native NTFS` `2,093.5 MB/s` の **72.3%**、`WSL2 Linux Kernel` `1,509.7 MB/s` の **1.00x（同等）**）。なお `v0.10.0` で一時的に標準経路側で `1,433.5 MB/s` が出ていたのはバッチ並列読込が標準経路にも効いていたためであり、現在の `--no-ro-fast-io` は純粋な上流 `e2fsprogs` 4 KB 分割経路（`78.6 MB/s`）となっている。
+   - `Cold/Unbuf Seq 64KB`: `ZeroExt4 RO Fast I/O` **`668.3 MB/s`**（`ZeroExt4 Std` `78.5 MB/s` の **8.51x**、`WSL2 9P` `106.1 MB/s` の **6.30x**、`WSL2 Linux Kernel` `398.0 MB/s` の **1.68x**）。
+   - `Cold/Unbuf Rnd 4KB`: `ZeroExt4 RO Fast I/O` **`37.7 MB/s` (`9,645 IOPS`)**（`WSL2 9P` `9.5 MB/s` の **3.97x**、`WSL2 Linux Kernel` `21.8 MB/s` の **1.73x**、`ZeroExt4 Std` `34.7 MB/s` の **1.09x**）。
 2. **Warm / Cached で `ZeroExt4` が `Native NTFS` 同等以上・`WSL2 9P` 比 53x〜72x に到達（Step 2 の効果）**:
    - Read-Only マウント時の `FileInfoTimeout` 既定値を `(UINT32)-1` (`INFINITE`) としたことで、Windows NT Cache Manager（`CcCopyRead`）が有効化され、全 Warm 項目で Native NTFS を上回る帯域を記録した（Warm 時は OS キャッシュヒットとなるため `--no-ro-fast-io` でも `10,158.7 MB/s` に到達するが、初回 Cold 読込は RO Fast I/O が 19.3x 高速）：
      - `Warm/Cached Seq 1024KB`: **`10,794.5 MB/s`**（`Native NTFS` `9,795.7 MB/s` の **1.10x**、`WSL2 9P` `205.2 MB/s` の **52.6x**）
@@ -240,7 +240,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_and_test.ps1
 
 ### 4.2 VFS 単体ベンチマークの実行
 
-引数なしで `zeroext4_bench.exe` を実行すると、`%TEMP%` に 160 MB のテスト用 ext4 イメージを自動作成し、`--no-ro-fast-io` 相当（`enable_direct_io=0`）と RO 既定 RO Fast I/O ON（`enable_direct_io=1`）を連続計測したのちイメージを自動削除する。
+引数なしで `zeroext4_bench.exe` を実行すると、`%TEMP%` に 160 MB のテスト用 ext4 イメージを自動作成し、`--no-ro-fast-io` 相当（標準経路）と RO 既定（RO Fast I/O ON）を連続計測したのちイメージを自動削除する。
 
 ```powershell
 .\build\zeroext4_bench.exe

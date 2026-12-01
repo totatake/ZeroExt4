@@ -130,53 +130,43 @@ static int test_cli_option_conflicts(void) {
     return 0;
 }
 
-static int test_cli_deprecated_aliases(void) {
+static int test_cli_removed_legacy_options(void) {
     char args[2048];
     char out[4096];
     int rc;
 
-    /* 1. Legacy --no-direct-io is still accepted (same path as --no-ro-fast-io) and warns. */
+    /* 1. Legacy --no-direct-io was removed and must fail cleanly at stage "args" (-EINVAL). */
     snprintf(args, sizeof(args),
              "mount --source \"%s\" --mountpoint Z: --no-direct-io --json-events", g_cli_missing_src);
     rc = run_cli(out, sizeof(out), args);
     TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "--no-direct-io is deprecated") != NULL);
-    TEST_ASSERT(strstr(out, "--no-ro-fast-io instead") != NULL);
-    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") == NULL);
-    TEST_ASSERT(strstr(out, "\"stage\":\"vfs_mount\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
+    TEST_ASSERT(strstr(out, "--no-direct-io was removed; use --no-ro-fast-io instead.") != NULL);
 
-    /* 2. Legacy --direct-io is still accepted (same path as --ro-fast-io) and warns. */
+    /* 2. Legacy --direct-io was removed and must fail cleanly at stage "args" (-EINVAL). */
     snprintf(args, sizeof(args),
              "mount --source \"%s\" --mountpoint Z: --direct-io --json-events", g_cli_missing_src);
     rc = run_cli(out, sizeof(out), args);
     TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "--direct-io is deprecated") != NULL);
-    TEST_ASSERT(strstr(out, "--ro-fast-io instead") != NULL);
-    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") == NULL);
-    TEST_ASSERT(strstr(out, "\"stage\":\"vfs_mount\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
+    TEST_ASSERT(strstr(out, "--direct-io was removed; use --ro-fast-io instead.") != NULL);
 
-    /* 3. New spelling must not warn. */
+    /* 3. Current --ro / --ro-fast-io / --no-ro-fast-io spellings pass args parsing. */
     snprintf(args, sizeof(args),
              "mount --source \"%s\" --mountpoint Z: --ro --ro-fast-io --json-events", g_cli_missing_src);
     rc = run_cli(out, sizeof(out), args);
     TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "deprecated") == NULL);
+    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") == NULL);
     TEST_ASSERT(strstr(out, "\"stage\":\"vfs_mount\"") != NULL);
 
     snprintf(args, sizeof(args),
              "mount --source \"%s\" --mountpoint Z: --no-ro-fast-io --json-events", g_cli_missing_src);
     rc = run_cli(out, sizeof(out), args);
     TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "deprecated") == NULL);
+    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") == NULL);
     TEST_ASSERT(strstr(out, "\"stage\":\"vfs_mount\"") != NULL);
-
-    /* 4. A legacy alias still conflicts with the new spelling of its opposite. */
-    snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --ro-fast-io --no-direct-io --json-events",
-             g_cli_missing_src);
-    rc = run_cli(out, sizeof(out), args);
-    TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "--ro-fast-io and --no-ro-fast-io cannot be used together") != NULL);
 
     return 0;
 }
@@ -187,6 +177,6 @@ int run_suite_cli_options(void) {
     test_make_temp_path(g_cli_missing_src, sizeof(g_cli_missing_src), "cli_opts_missing.img");
     DeleteFileA(g_cli_missing_src);
     RUN_TEST(test_cli_option_conflicts);
-    RUN_TEST(test_cli_deprecated_aliases);
+    RUN_TEST(test_cli_removed_legacy_options);
     return suite_failures;
 }

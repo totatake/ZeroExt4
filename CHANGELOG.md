@@ -11,18 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `--ro` mount option to make Read-Only mode explicit (same behaviour as the default; mutually exclusive with `--rw` and `--overlay`).
-- `--ro-fast-io` / `--no-ro-fast-io` mount options as the successor names of `--direct-io` / `--no-direct-io`, covering the default-on RO / `--overlay` extent-resolution read path (`src/cli/main.c`, `src/vfs/op_init.c`).
+- `--ro-fast-io` / `--no-ro-fast-io` mount options replacing `--direct-io` / `--no-direct-io` for the default-on RO / `--overlay` extent-resolution read path (`src/cli/main.c`, `src/vfs/op_init.c`).
 - `ro_fast_io` field in the `--json-events` `mounted` event and `ro_fast_io=on|off` in the human-readable mount banner (the existing `direct_io` field is kept for compatibility).
-- New CTest suite `cli_options` (`tests/test_cli_options.c`, 2 test functions, 7 CTest suites / 60 functions total) verifying the new flag conflicts (`--ro` + `--rw`, `--ro` + `--overlay`, RO fast-io flags with `--rw`, `--rw-fast-io` without `--rw`) and the deprecated-alias behaviour of `zeroext4.exe mount`.
+- New CTest suite `cli_options` (`tests/test_cli_options.c`, 2 test functions, 7 CTest suites / 60 functions total) verifying the new flag conflicts (`--ro` + `--rw`, `--ro` + `--overlay`, RO fast-io flags with `--rw`, `--rw-fast-io` without `--rw`) and explicit rejection of removed `--direct-io` / `--no-direct-io` options.
 - `ext4_extent_extract_range()` and `ext4_extent_map_reset_stack()` (`src/extent/extent_map.{h,c}`) for stack-friendly (`inline_runs[8]`) range-limited extent extraction (`O(tree depth + runs in range)`), with 20-extent fragmented + sparse-hole unit coverage in `tests/test_extent_and_overlay.c`.
 
 ### Changed
 - Consolidated the duplicated extent-tree walk / data read-write helpers into `src/extent/extent_walk.{h,c}` shared by `src/vfs/op_read.c`, `src/vfs/op_write.c` and `src/extent/extent_map.c`.
 - `--rw --rw-fast-io` reads now resolve file data through the shared `ext4_extent_extract_range()` / `ext4_extent_pread_cached()` layer (`src/vfs/op_read.c`), eliminating per-read heap allocations for typical reads (`<= 8` runs) and redundant `ext2fs_read_inode_full()` calls.
-- GUI mount arguments now pass `--no-ro-fast-io` instead of the deprecated `--no-direct-io` (`gui/ZeroExt4.Gui/Services/ZeroExt4ArgBuilder.cs`), GUI labels / logs use the "RO Fast I/O" wording, and the `RO Fast I/O` option is hidden when Read-Write mode is selected (`gui/ZeroExt4.Gui/Views/MainWindow.xaml`).
+- GUI mount arguments now pass `--no-ro-fast-io` (`gui/ZeroExt4.Gui/Services/ZeroExt4ArgBuilder.cs`), GUI labels / logs use the "RO Fast I/O" wording, and the `RO Fast I/O` option is hidden when Read-Write mode is selected (`gui/ZeroExt4.Gui/Views/MainWindow.xaml`).
 
-### Deprecated
-- `--direct-io` and `--no-direct-io` are now compatibility aliases of `--ro-fast-io` / `--no-ro-fast-io`. They remain accepted and print a deprecation warning on stderr; they will be removed in a future major release.
+### Removed
+- Removed legacy `--direct-io` and `--no-direct-io` mount flags in favor of `--ro-fast-io` and `--no-ro-fast-io` (passing the removed flags fails at argument validation with `-EINVAL` and prints a migration message).
 
 ### Documentation
 - Added [ADR-0015](docs/adr/0015-extent-resolution-single-layer-and-fast-io-options.md) recording the extent-resolution single-layer consolidation and the `--ro` / `--rw` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io` option scheme, and amended [ADR-0012](docs/adr/0012-lockless-direct-extent-io-ro-overlay-default.md) accordingly.

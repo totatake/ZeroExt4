@@ -123,12 +123,12 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 
 ### 2.7 `cli_options` ([tests/test_cli_options.c](../tests/test_cli_options.c))
 
-`zeroext4.exe` をサブプロセスとして起動し、`mount` のマウントオプション体系（`--ro` / `--rw` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io`）と非推奨互換エイリアスを stdout＋stderr 統合キャプチャで検証します。存在しない `--source` を指定するため WinFsp レイヤーには到達せず、実際のドライブ定義は作成しません。
+`zeroext4.exe` をサブプロセスとして起動し、`mount` のマウントオプション体系（`--ro` / `--rw` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io`）と削除済み旧フラグの明示拒否を stdout＋stderr 統合キャプチャで検証します。存在しない `--source` を指定するため WinFsp レイヤーには到達せず、実際のドライブ定義は作成しません。
 
 | テスト関数 | 主な検証内容 |
 | :--- | :--- |
 | `test_cli_option_conflicts` | `--ro`＋`--rw`、`--ro`＋`--overlay`、`--ro-fast-io`＋`--no-ro-fast-io`、`--rw` と RO Fast I/O 系フラグ、`--rw-fast-io` の `--rw` 非併用がすべて `stage":"args"`・`code:-22` (`-EINVAL`) で拒否されること |
-| `test_cli_deprecated_aliases` | 旧 `--direct-io` / `--no-direct-io` が受理され stderr に非推奨警告を出すこと、新表記では警告が出ないこと、旧／新表記の混在矛盾も拒否されること |
+| `test_cli_removed_legacy_options` | 削除済み `--direct-io` / `--no-direct-io` が `stage":"args"`・`code:-22` (`-EINVAL`) で移行案内付き拒否されること、現行の `--ro` / `--ro-fast-io` / `--no-ro-fast-io` が引数検証を通過すること |
 
 ---
 

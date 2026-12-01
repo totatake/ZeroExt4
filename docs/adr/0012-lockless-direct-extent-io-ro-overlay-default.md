@@ -5,7 +5,7 @@
 - **関連文書**: [アーキテクチャ設計書](../architecture.md), [性能評価報告書](../reports/performance-evaluation.md), [ADR-0015](0015-extent-resolution-single-layer-and-fast-io-options.md)
 
 > [!NOTE]
-> 本書の執筆時点で使用していた CLI フラグ名 `--direct-io` / `--no-direct-io` は、[ADR-0015](0015-extent-resolution-single-layer-and-fast-io-options.md) により `--ro-fast-io` / `--no-ro-fast-io` へ改名され、現在は非推奨互換エイリアスとして受理継続しています。本書が定めた安全境界（Lower Read-Only 限定・既定 ON・`--rw` 自動無効・明示併用拒否）は変更されていません。文中の旧フラグ名は新フラグ名と同一の意味として読み替えてください。
+> 本書の執筆時点で使用していた CLI フラグ名 `--direct-io` / `--no-direct-io` は、[ADR-0015](0015-extent-resolution-single-layer-and-fast-io-options.md) により `--ro-fast-io` / `--no-ro-fast-io` へ改名され、旧フラグは `v0.12.0` で削除されました（指定時は `-EINVAL` で拒否）。本書が定めた安全境界（Lower Read-Only 限定・既定 ON・`--rw` 自動無効・明示併用拒否）は変更されていません。文中の旧フラグ名は新フラグ名と同一の意味として読み替えてください。
 
 ## 1. 背景と課題 (Context)
 

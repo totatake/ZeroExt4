@@ -119,7 +119,6 @@ static void print_usage(void) {
         "  zeroext4 unmount <L:>     (remove a stale drive letter left by a terminated mount)\n"
         "\n"
         "  Default mount mode is Read-Only with RO Fast I/O enabled (--ro-fast-io).\n"
-        "  Deprecated aliases: --direct-io == --ro-fast-io, --no-direct-io == --no-ro-fast-io.\n"
         "  A mount stays active while the 'mount' process runs; press Ctrl+C in that console to unmount.\n"
     );
 }
@@ -189,10 +188,6 @@ static int has_flag(int argc, char **argv, const char *flag) {
         if (strcmp(argv[i], flag) == 0) return 1;
     }
     return 0;
-}
-
-static int has_any_flag(int argc, char **argv, const char *flag_a, const char *flag_b) {
-    return has_flag(argc, argv, flag_a) || has_flag(argc, argv, flag_b);
 }
 
 static const char *find_positional_skip_opts(int argc, char **argv, int start_idx, int target_pos) {
@@ -1155,10 +1150,8 @@ static int cmd_mount(int argc, char **argv) {
     int ro_fallback = has_flag(argc, argv, "--ro-fallback");
     int force_dirty = has_flag(argc, argv, "--force-dirty");
     int ignore_csum_errors = has_flag(argc, argv, "--ignore-csum-errors");
-    /* --direct-io / --no-direct-io are accepted compatibility aliases of the
-     * --ro-fast-io / --no-ro-fast-io pair (see docs/adr/ADR-0015). */
-    int ro_fast_io = has_any_flag(argc, argv, "--ro-fast-io", "--direct-io");
-    int no_ro_fast_io = has_any_flag(argc, argv, "--no-ro-fast-io", "--no-direct-io");
+    int ro_fast_io = has_flag(argc, argv, "--ro-fast-io");
+    int no_ro_fast_io = has_flag(argc, argv, "--no-ro-fast-io");
     int case_sensitive = has_flag(argc, argv, "--case-sensitive");
     int inherit_owner = has_flag(argc, argv, "--inherit-owner");
     int has_uid = 0, has_gid = 0, has_fmode = 0, has_dmode = 0;
@@ -1195,12 +1188,18 @@ static int cmd_mount(int argc, char **argv) {
         return 1;
     }
 
-    /* Deprecated aliases: accepted for compatibility, warned on stderr. */
+    /* Legacy options removed in v0.12.0: fail explicitly so existing scripts do not ignore --no-direct-io. */
     if (has_flag(argc, argv, "--no-direct-io")) {
-        fprintf(stderr, "Warning: --no-direct-io is deprecated; use --no-ro-fast-io instead.\n");
+        const char *msg = "Error: --no-direct-io was removed; use --no-ro-fast-io instead.";
+        fprintf(stderr, "%s\n", msg);
+        emit_mount_error_json(json_events, "args", -EINVAL, msg);
+        return 1;
     }
     if (has_flag(argc, argv, "--direct-io")) {
-        fprintf(stderr, "Warning: --direct-io is deprecated; use --ro-fast-io instead.\n");
+        const char *msg = "Error: --direct-io was removed; use --ro-fast-io instead.";
+        fprintf(stderr, "%s\n", msg);
+        emit_mount_error_json(json_events, "args", -EINVAL, msg);
+        return 1;
     }
 
     if (rw && overlay_dir && overlay_dir[0] != '\0') {
