@@ -45,6 +45,18 @@ typedef struct ext4_extent_cache ext4_extent_cache_t;
  * Returned map has ref_count == 1; caller must release with ext4_extent_map_release(). */
 int ext4_extent_extract(ext2_filsys fs, ext2_ino_t ino, ext4_extent_map_t **out_map);
 
+/* Stack-friendly range extraction for short-lived per-read maps (--rw-fast-io).
+ * Populates *out_map with runs overlapping [offset, offset + length) using the
+ * caller's already-loaded inode and inline_runs[0..inline_cap) (zero heap allocs
+ * when run_count <= inline_cap; automatically promotes to heap if exceeded).
+ * Caller must always call ext4_extent_map_reset_stack(out_map, inline_runs). */
+int ext4_extent_extract_range(ext2_filsys fs, ext2_ino_t ino, const struct ext2_inode *inode,
+                              uint64_t offset, uint32_t length,
+                              ext4_extent_map_t *out_map,
+                              ext4_extent_run_t *inline_runs, size_t inline_cap);
+
+void ext4_extent_map_reset_stack(ext4_extent_map_t *map, const ext4_extent_run_t *inline_runs);
+
 void ext4_extent_map_retain(ext4_extent_map_t *map);
 void ext4_extent_map_release(ext4_extent_map_t *map);
 

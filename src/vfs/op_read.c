@@ -61,18 +61,20 @@ static int ext4_vfs_e2fsprogs_read(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, void *bu
 }
 
 /* --rw-fast-io read path (Option B + Option C').
- * Layout resolution is delegated to the shared extent layer: one ext4_extent_extract() pass
- * builds an ext4_extent_map_t that lives only for this read sequence, and the shared run loop
- * in ext4_extent_pread_cached() performs the I/O outside fs_lock. */
+ * Layout resolution is delegated to the shared extent layer: one range-limited
+ * ext4_extent_extract_range() pass builds a stack-backed ext4_extent_map_t that lives
+ * only for this read sequence, and ext4_extent_pread_cached() performs I/O outside fs_lock. */
 static int ext4_vfs_standard_read_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, void *buf,
                                           uint64_t offset, uint32_t length, uint32_t *out_read) {
     struct ext2_inode inode;
-    ext4_extent_map_t *map = NULL;
+    ext4_extent_map_t map;
+    ext4_extent_run_t inline_runs[8];
     errcode_t retval;
     uint64_t file_size;
     uint32_t want;
     int rc = 0;
     int fs_locked = 0;
+    int map_init = 0;
     uint64_t t_vfs = ztrace_is_enabled() ? ztrace_now_qpc() : 0;
     ztrace_lock_guard_t lg = ztrace_srw_acquire_shared(
         &ctx->rwlock, "ctx->rwlock wait (S)", "ctx->rwlock hold (S)");
@@ -113,27 +115,29 @@ static int ext4_vfs_standard_read_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, v
         goto out;
     }
 
-    /* Option B: one extent-tree pass under fs_lock builds the layout map.
-     * Option C': the map lives only for this read sequence and is never registered in
-     * the shared extent cache, so no write-side invalidation wiring is required. */
-    retval = ext4_extent_extract(ctx->fs, ino, &map);
+    /* Option B + C': range-limited stack-backed extraction under fs_lock (no second
+     * read_inode, no heap allocs for <= 8 runs, and never registered in extent_cache). */
+    rc = ext4_extent_extract_range(ctx->fs, ino, &inode, offset, want,
+                                   &map, inline_runs, _countof(inline_runs));
     LeaveCriticalSection(&ctx->fs_lock);
     fs_locked = 0;
-    if (retval != 0) {
-        rc = (int)retval; /* ext4_extent_extract() already returns errno-space values */
+    if (rc != 0) {
         goto out;
     }
+    map_init = 1;
 
     /* I/O runs outside fs_lock and through io_channel_read_blk64(), so the win32_io
      * block cache maintained by --rw-fast-io writes stays authoritative. */
-    rc = ext4_extent_pread_cached(ctx->fs->io, map, buf, offset, want, out_read);
+    rc = ext4_extent_pread_cached(ctx->fs->io, &map, buf, offset, want, out_read);
 
 out:
     if (fs_locked) {
         LeaveCriticalSection(&ctx->fs_lock);
     }
     ztrace_srw_release_shared(&ctx->rwlock, &lg);
-    ext4_extent_map_release(map);
+    if (map_init) {
+        ext4_extent_map_reset_stack(&map, inline_runs);
+    }
     if (t_vfs) {
         uint64_t end = ztrace_now_qpc();
         ztrace_record_complete("vfs", "ext2fs_file_read", t_vfs, end - t_vfs,

@@ -38,8 +38,9 @@ struct __declspec(align(64)) ext4_extent_cache {
 };
 #pragma warning(pop)
 
-static int extent_append_run(ext4_extent_map_t *map, uint64_t logical_off,
-                             uint64_t physical_off, uint64_t length, int is_uninit) {
+static int extent_append_run_ex(ext4_extent_map_t *map, const ext4_extent_run_t *inline_runs,
+                                uint64_t logical_off, uint64_t physical_off,
+                                uint64_t length, int is_uninit) {
     if (length == 0) return 0;
 
     if (map->run_count > 0) {
@@ -55,9 +56,18 @@ static int extent_append_run(ext4_extent_map_t *map, uint64_t logical_off,
 
     if (map->run_count == map->run_capacity) {
         size_t new_cap = map->run_capacity ? (map->run_capacity * 2) : 16;
-        ext4_extent_run_t *grown = (ext4_extent_run_t *)realloc(
-            map->runs, new_cap * sizeof(ext4_extent_run_t));
-        if (!grown) return -ENOMEM;
+        ext4_extent_run_t *grown;
+        if (inline_runs && map->runs == inline_runs) {
+            grown = (ext4_extent_run_t *)malloc(new_cap * sizeof(ext4_extent_run_t));
+            if (!grown) return -ENOMEM;
+            if (map->run_count > 0) {
+                memcpy(grown, inline_runs, map->run_count * sizeof(ext4_extent_run_t));
+            }
+        } else {
+            grown = (ext4_extent_run_t *)realloc(
+                map->runs, new_cap * sizeof(ext4_extent_run_t));
+            if (!grown) return -ENOMEM;
+        }
         map->runs = grown;
         map->run_capacity = new_cap;
     }
@@ -68,6 +78,11 @@ static int extent_append_run(ext4_extent_map_t *map, uint64_t logical_off,
     map->runs[map->run_count].is_uninit = is_uninit;
     map->run_count++;
     return 0;
+}
+
+static int extent_append_run(ext4_extent_map_t *map, uint64_t logical_off,
+                             uint64_t physical_off, uint64_t length, int is_uninit) {
+    return extent_append_run_ex(map, NULL, logical_off, physical_off, length, is_uninit);
 }
 
 static int extract_from_extent_tree(ext2_filsys fs, ext2_ino_t ino,
@@ -238,6 +253,157 @@ int ext4_extent_extract(ext2_filsys fs, ext2_ino_t ino, ext4_extent_map_t **out_
                                (uint64_t)ino, runs, (int64_t)rc, ZTRACE_ARGS_EXTENT);
     }
     return rc;
+}
+
+static int extract_from_extent_tree_range(ext2_filsys fs, ext2_ino_t ino,
+                                          const struct ext2_inode *inode,
+                                          uint64_t offset, uint32_t length,
+                                          ext4_extent_map_t *map,
+                                          const ext4_extent_run_t *inline_runs) {
+    ext2_extent_handle_t handle = NULL;
+    struct ext2_inode ino_copy;
+    struct ext2fs_extent ext;
+    uint64_t rem_file;
+    uint64_t span;
+    blk64_t start_lblk;
+    blk64_t end_lblk;
+    errcode_t retval;
+    int rc = 0;
+
+    memset(&ext, 0, sizeof(ext));
+
+    if (length == 0 || offset >= map->file_size || map->block_size == 0) {
+        return 0;
+    }
+
+    rem_file = map->file_size - offset;
+    span = ((uint64_t)length < rem_file) ? (uint64_t)length : rem_file;
+    if (span == 0) {
+        return 0;
+    }
+
+    start_lblk = offset / (uint64_t)map->block_size;
+    end_lblk = (offset + (span - 1ULL)) / (uint64_t)map->block_size;
+
+    /* Copy caller inode locally because ext2fs_extent_open2() may initialize an all-zero i_block. */
+    ino_copy = *inode;
+    retval = ext2fs_extent_open2(fs, ino, &ino_copy, &handle);
+    if (retval) return ext4_errcode_to_errno(retval);
+
+    retval = ext2fs_extent_goto(handle, start_lblk);
+    if (retval == 0) {
+        retval = ext2fs_extent_get(handle, EXT2_EXTENT_CURRENT, &ext);
+    } else if (retval == EXT2_ET_EXTENT_NOT_FOUND) {
+        retval = ext2fs_extent_get(handle, EXT2_EXTENT_CURRENT, &ext);
+        if (retval == EXT2_ET_NO_CURRENT_NODE || ext4_extent_is_end_err(retval)) {
+            ext2fs_extent_free(handle);
+            return 0;
+        }
+        if (retval == 0 && ext.e_lblk < start_lblk) {
+            /* Use ext4_extent_find_next_leaf_after() instead of EXT2_EXTENT_NEXT_LEAF,
+             * because ext2fs_extent_goto() leaves interior path->visit_num == 0. */
+            retval = ext4_extent_find_next_leaf_after(handle, &ext);
+            if (ext4_extent_is_end_err(retval)) {
+                ext2fs_extent_free(handle);
+                return 0;
+            }
+        }
+    }
+
+    if (retval != 0) {
+        ext2fs_extent_free(handle);
+        return ext4_errcode_to_errno(retval);
+    }
+
+    while (retval == 0) {
+        if ((ext.e_flags & EXT2_EXTENT_FLAGS_LEAF) && ext.e_len > 0) {
+            uint64_t l_off;
+            uint64_t p_off;
+            uint64_t len;
+            int uninit;
+
+            if (ext.e_lblk > end_lblk) {
+                break;
+            }
+            l_off = (uint64_t)ext.e_lblk * (uint64_t)map->block_size;
+            p_off = (uint64_t)ext.e_pblk * (uint64_t)map->block_size;
+            len = (uint64_t)ext.e_len * (uint64_t)map->block_size;
+            uninit = (ext.e_flags & EXT2_EXTENT_FLAGS_UNINIT) ? 1 : 0;
+            rc = extent_append_run_ex(map, inline_runs, l_off, p_off, len, uninit);
+            if (rc != 0) {
+                break;
+            }
+            if (ext.e_lblk + (blk64_t)ext.e_len > end_lblk) {
+                break;
+            }
+        }
+        retval = ext4_extent_find_next_leaf_after(handle, &ext);
+    }
+
+    ext2fs_extent_free(handle);
+    if (rc != 0) return rc;
+    if (retval != 0 && !ext4_extent_is_end_err(retval)) {
+        return ext4_errcode_to_errno(retval);
+    }
+    return 0;
+}
+
+static int ext4_extent_extract_range_impl(ext2_filsys fs, ext2_ino_t ino,
+                                          const struct ext2_inode *inode,
+                                          uint64_t offset, uint32_t length,
+                                          ext4_extent_map_t *out_map,
+                                          ext4_extent_run_t *inline_runs, size_t inline_cap) {
+    int rc;
+
+    if (!fs || ino == 0 || !inode || !out_map) return -EINVAL;
+
+    memset(out_map, 0, sizeof(*out_map));
+    out_map->ino = ino;
+    out_map->file_size = EXT2_I_SIZE(inode);
+    out_map->block_size = fs->blocksize;
+    out_map->kind = EXT4_STORAGE_EXTENTS;
+    out_map->runs = inline_runs;
+    out_map->run_capacity = inline_runs ? inline_cap : 0U;
+    out_map->ref_count = 1;
+
+    if (LINUX_S_ISDIR(inode->i_mode)) return -EISDIR;
+    if ((inode->i_flags & EXT4_INLINE_DATA_FL) || !(inode->i_flags & EXT4_EXTENTS_FL)) {
+        return -ENOTSUP;
+    }
+
+    rc = extract_from_extent_tree_range(fs, ino, inode, offset, length, out_map, inline_runs);
+    if (rc != 0) {
+        ext4_extent_map_reset_stack(out_map, inline_runs);
+        return rc;
+    }
+    return 0;
+}
+
+int ext4_extent_extract_range(ext2_filsys fs, ext2_ino_t ino, const struct ext2_inode *inode,
+                              uint64_t offset, uint32_t length,
+                              ext4_extent_map_t *out_map,
+                              ext4_extent_run_t *inline_runs, size_t inline_cap) {
+    uint64_t _zt0 = ztrace_is_enabled() ? ztrace_now_qpc() : 0;
+    int rc = ext4_extent_extract_range_impl(fs, ino, inode, offset, length,
+                                            out_map, inline_runs, inline_cap);
+    if (_zt0) {
+        uint64_t runs = (rc == 0 && out_map) ? (uint64_t)out_map->run_count : 0ULL;
+        ztrace_record_complete("extent", "ext4_extent_extract_range", _zt0, ztrace_now_qpc() - _zt0,
+                               (uint64_t)ino, runs, (int64_t)rc, ZTRACE_ARGS_EXTENT);
+    }
+    return rc;
+}
+
+void ext4_extent_map_reset_stack(ext4_extent_map_t *map, const ext4_extent_run_t *inline_runs) {
+    if (!map) return;
+    if (map->runs && map->runs != inline_runs) {
+        free(map->runs);
+    }
+    free(map->inline_data);
+    map->runs = NULL;
+    map->inline_data = NULL;
+    map->run_count = 0;
+    map->run_capacity = 0;
 }
 
 void ext4_extent_map_retain(ext4_extent_map_t *map) {

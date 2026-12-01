@@ -138,9 +138,172 @@ static int test_direct_extent_deep_tree_and_holes(void) {
         TEST_ASSERT_EQ_INT(r, r2);
         TEST_ASSERT(memcmp(read_buf, cmp_buf, r) == 0);
         ext4_vfs_unmount(ctx);
+        ctx = NULL;
     }
 
     ext4_extent_map_release(map);
+    map = NULL;
+
+    /* 4. Range-limited stack extraction & --rw-fast-io multi-level fragmented + sparse reads */
+    {
+        ext2_ino_t frag20_ino = 0, sep2_ino = 0;
+        const uint32_t num_extents = 20U;
+        const uint64_t expected_size = (uint64_t)num_extents * 8192ULL + 4096ULL;
+        uint8_t *full_buf = (uint8_t *)malloc((size_t)(expected_size + 4096ULL));
+        uint8_t check_buf[8192];
+        struct ext2_inode ino_st;
+        ext4_extent_map_t rmap;
+        ext4_extent_run_t inline_runs[8];
+
+        TEST_ASSERT(full_buf != NULL);
+
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.source_path = img_path;
+        cfg.read_only = 0;
+        cfg.enable_rw_fast_io = 1;
+        cfg.case_insensitive = 1;
+        TEST_ASSERT_EQ_INT(0, ext4_vfs_mount(&cfg, &ctx));
+
+        TEST_ASSERT_EQ_INT(0, ext4_vfs_create(ctx, "/frag20_range.bin", 0, 0644, 0, &frag20_ino));
+        TEST_ASSERT_EQ_INT(0, ext4_vfs_create(ctx, "/sep2.bin", 0, 0644, 0, &sep2_ino));
+        for (uint32_t i = 0; i < num_extents; i++) {
+            /* Leave 0..8191 as a leading sparse hole, then place 4KB data + 4KB hole per extent */
+            uint64_t off = (uint64_t)(i + 1U) * 8192ULL;
+            memset(blk, (int)(0x40 + i), sizeof(blk));
+            TEST_ASSERT_EQ_INT(0, ext4_vfs_write(ctx, frag20_ino, blk, off, sizeof(blk), 0, &w, NULL));
+            TEST_ASSERT_EQ_INT(sizeof(blk), w);
+            TEST_ASSERT_EQ_INT(0, ext4_vfs_write(ctx, sep2_ino, blk, (uint64_t)i * 4096ULL, 4096, 0, &w, NULL));
+        }
+
+        AcquireSRWLockShared(&ctx->rwlock);
+        EnterCriticalSection(&ctx->fs_lock);
+        memset(&ino_st, 0, sizeof(ino_st));
+        TEST_ASSERT_EQ_INT(0, ext2fs_read_inode(ctx->fs, frag20_ino, &ino_st));
+        TEST_ASSERT_EQ_INT(expected_size, (long long)EXT2_I_SIZE(&ino_st));
+
+        /* 4a. Leading hole before first extent -> 0 runs, stays on stack buffer */
+        TEST_ASSERT_EQ_INT(0, ext4_extent_extract_range(ctx->fs, frag20_ino, &ino_st,
+                                                        0, 4096, &rmap,
+                                                        inline_runs, _countof(inline_runs)));
+        LeaveCriticalSection(&ctx->fs_lock);
+        TEST_ASSERT_EQ_INT(0, (long long)rmap.run_count);
+        TEST_ASSERT(rmap.runs == inline_runs);
+        memset(check_buf, 0xAA, 4096);
+        TEST_ASSERT_EQ_INT(0, ext4_extent_pread_cached(ctx->fs->io, &rmap, check_buf, 0, 4096, &r));
+        TEST_ASSERT_EQ_INT(4096, r);
+        for (int j = 0; j < 4096; j++) TEST_ASSERT_EQ_INT(0x00, check_buf[j]);
+        ext4_extent_map_reset_stack(&rmap, inline_runs);
+
+        /* 4b. Single mid-file extent -> 1 run (strictly < 20), zero heap alloc */
+        EnterCriticalSection(&ctx->fs_lock);
+        TEST_ASSERT_EQ_INT(0, ext4_extent_extract_range(ctx->fs, frag20_ino, &ino_st,
+                                                        10ULL * 8192ULL + 512ULL, 1024U, &rmap,
+                                                        inline_runs, _countof(inline_runs)));
+        LeaveCriticalSection(&ctx->fs_lock);
+        TEST_ASSERT_EQ_INT(1, (long long)rmap.run_count);
+        TEST_ASSERT(rmap.runs == inline_runs);
+        memset(check_buf, 0x00, 1024);
+        TEST_ASSERT_EQ_INT(0, ext4_extent_pread_cached(ctx->fs->io, &rmap, check_buf,
+                                                       10ULL * 8192ULL + 512ULL, 1024U, &r));
+        TEST_ASSERT_EQ_INT(1024, r);
+        for (int j = 0; j < 1024; j++) TEST_ASSERT_EQ_INT(0x49, check_buf[j]);
+        ext4_extent_map_reset_stack(&rmap, inline_runs);
+
+        /* 4c. Inter-extent hole -> 0 runs, zero heap alloc, reads zeros */
+        EnterCriticalSection(&ctx->fs_lock);
+        TEST_ASSERT_EQ_INT(0, ext4_extent_extract_range(ctx->fs, frag20_ino, &ino_st,
+                                                        3ULL * 8192ULL + 4096ULL, 4096U, &rmap,
+                                                        inline_runs, _countof(inline_runs)));
+        LeaveCriticalSection(&ctx->fs_lock);
+        TEST_ASSERT_EQ_INT(0, (long long)rmap.run_count);
+        TEST_ASSERT(rmap.runs == inline_runs);
+        memset(check_buf, 0xAA, 4096);
+        TEST_ASSERT_EQ_INT(0, ext4_extent_pread_cached(ctx->fs->io, &rmap, check_buf,
+                                                       3ULL * 8192ULL + 4096ULL, 4096U, &r));
+        TEST_ASSERT_EQ_INT(4096, r);
+        for (int j = 0; j < 4096; j++) TEST_ASSERT_EQ_INT(0x00, check_buf[j]);
+        ext4_extent_map_reset_stack(&rmap, inline_runs);
+
+        /* 4d. Wide read spanning all 20 extents -> promotes from inline_runs to heap and reads past EOF */
+        EnterCriticalSection(&ctx->fs_lock);
+        TEST_ASSERT_EQ_INT(0, ext4_extent_extract_range(ctx->fs, frag20_ino, &ino_st,
+                                                        0, (uint32_t)(expected_size + 4096ULL),
+                                                        &rmap, inline_runs, _countof(inline_runs)));
+        LeaveCriticalSection(&ctx->fs_lock);
+        TEST_ASSERT_EQ_INT(20, (long long)rmap.run_count);
+        TEST_ASSERT(rmap.runs != inline_runs);
+        memset(full_buf, 0xCC, (size_t)(expected_size + 4096ULL));
+        TEST_ASSERT_EQ_INT(0, ext4_extent_pread_cached(ctx->fs->io, &rmap, full_buf,
+                                                       0, (uint32_t)(expected_size + 4096ULL), &r));
+        TEST_ASSERT_EQ_INT((long long)expected_size, r);
+        for (uint32_t j = 0; j < 8192U; j++) TEST_ASSERT_EQ_INT(0x00, full_buf[j]);
+        for (uint32_t i = 0; i < num_extents; i++) {
+            uint64_t doff = (uint64_t)(i + 1U) * 8192ULL;
+            for (uint32_t j = 0; j < 4096U; j++) {
+                TEST_ASSERT_EQ_INT((int)(0x40 + i), full_buf[doff + j]);
+            }
+            if (i + 1U < num_extents) {
+                for (uint32_t j = 0; j < 4096U; j++) {
+                    TEST_ASSERT_EQ_INT(0x00, full_buf[doff + 4096ULL + j]);
+                }
+            }
+        }
+        ext4_extent_map_reset_stack(&rmap, inline_runs);
+
+        /* 4e. Offset past EOF -> 0 runs, 0 bytes */
+        EnterCriticalSection(&ctx->fs_lock);
+        TEST_ASSERT_EQ_INT(0, ext4_extent_extract_range(ctx->fs, frag20_ino, &ino_st,
+                                                        expected_size + 4096ULL, 4096U,
+                                                        &rmap, inline_runs, _countof(inline_runs)));
+        LeaveCriticalSection(&ctx->fs_lock);
+        TEST_ASSERT_EQ_INT(0, (long long)rmap.run_count);
+        TEST_ASSERT(rmap.runs == inline_runs);
+        TEST_ASSERT_EQ_INT(0, ext4_extent_pread_cached(ctx->fs->io, &rmap, check_buf,
+                                                       expected_size + 4096ULL, 4096U, &r));
+        TEST_ASSERT_EQ_INT(0, r);
+        ext4_extent_map_reset_stack(&rmap, inline_runs);
+        ReleaseSRWLockShared(&ctx->rwlock);
+
+        /* 4f. End-to-end --rw --rw-fast-io VFS reads on the 20-extent fragmented + sparse file */
+        memset(check_buf, 0xAA, sizeof(check_buf));
+        TEST_ASSERT_EQ_INT(0, ext4_vfs_read(ctx, frag20_ino, check_buf, 10ULL * 8192ULL, 4096U, &r));
+        TEST_ASSERT_EQ_INT(4096, r);
+        for (int j = 0; j < 4096; j++) TEST_ASSERT_EQ_INT(0x49, check_buf[j]);
+
+        memset(check_buf, 0xAA, sizeof(check_buf));
+        TEST_ASSERT_EQ_INT(0, ext4_vfs_read(ctx, frag20_ino, check_buf, 4096ULL, 8192U, &r));
+        TEST_ASSERT_EQ_INT(8192, r);
+        for (int j = 0; j < 4096; j++) TEST_ASSERT_EQ_INT(0x00, check_buf[j]);
+        for (int j = 4096; j < 8192; j++) TEST_ASSERT_EQ_INT(0x40, check_buf[j]);
+
+        memset(check_buf, 0xAA, sizeof(check_buf));
+        TEST_ASSERT_EQ_INT(0, ext4_vfs_read(ctx, frag20_ino, check_buf, 4ULL * 8192ULL + 2048ULL, 8192U, &r));
+        TEST_ASSERT_EQ_INT(8192, r);
+        for (int j = 0; j < 2048; j++) TEST_ASSERT_EQ_INT(0x43, check_buf[j]);
+        for (int j = 2048; j < 6144; j++) TEST_ASSERT_EQ_INT(0x00, check_buf[j]);
+        for (int j = 6144; j < 8192; j++) TEST_ASSERT_EQ_INT(0x44, check_buf[j]);
+
+        memset(full_buf, 0xCC, (size_t)(expected_size + 4096ULL));
+        TEST_ASSERT_EQ_INT(0, ext4_vfs_read(ctx, frag20_ino, full_buf, 0,
+                                            (uint32_t)(expected_size + 4096ULL), &r));
+        TEST_ASSERT_EQ_INT((long long)expected_size, r);
+        for (uint32_t j = 0; j < 8192U; j++) TEST_ASSERT_EQ_INT(0x00, full_buf[j]);
+        for (uint32_t i = 0; i < num_extents; i++) {
+            uint64_t doff = (uint64_t)(i + 1U) * 8192ULL;
+            for (uint32_t j = 0; j < 4096U; j++) {
+                TEST_ASSERT_EQ_INT((int)(0x40 + i), full_buf[doff + j]);
+            }
+            if (i + 1U < num_extents) {
+                for (uint32_t j = 0; j < 4096U; j++) {
+                    TEST_ASSERT_EQ_INT(0x00, full_buf[doff + 4096ULL + j]);
+                }
+            }
+        }
+
+        free(full_buf);
+        ext4_vfs_unmount(ctx);
+    }
+
     DeleteFileA(img_path);
     return 0;
 }

@@ -79,7 +79,7 @@ RO 既定 ON / RW 既定 OFF という**モード依存の既定値**を 1 フ�
   - `--rw-fast-io` の配置解決が O(tree) 反復から O(log N) へ改善。再計測では `RW 8T Read Seq 64KB` が `21,148.0` → **`25,578.8 MB/s`**、`RW 1T Read Seq 1MB` が `7,657.2` → **`7,123.6 MB/s`**（同一マシンの計測変動域内）、RO 既定 `8T Seq 64KB` は `9,356.7` → **`24,680.4 MB/s`**、断片化 `/frag.bin`（`runs=65`）は `929.9` → `906.2 MB/s` で回帰なし（[性能評価レポート §2.2](../reports/performance-evaluation.md)）。
   - CLI / GUI / docs / JSON の「fast-io」語が対称になり、`--rw` で物理セクタバイパスが禁止であることがオプション名から読み取れる。
 - **受け入れるトレードオフ / 今後の制約**:
-  - `--rw-fast-io` の読みは extent tree を 1 回全抽出するため、大断片化ファイルでは `runs[]`（32 B/run、動的拡張で上限なし）のメモリが読み 1 回分に集中する。範囲限定抽出（`ext4_extent_extract_range()` 相当）は、実測で断片化ファイルの回帰が確認されなかったため当面導入しない（将来の検討課題）。
+  - `--rw-fast-io` の読みは、その後の改善として範囲限定・スタックバッファ優先抽出（`ext4_extent_extract_range()` / `inline_runs[8]`）を導入し、木探索コストを `O(木の深さ + 範囲内 run)` に抑えつつ通常読取（8 run 以下）のヒープ確保をゼロ化している（8 run 超の場合のみヒープへ昇格して読取終了時に即解放）。
   - RW では跨読み extent キャッシュを得られない。`--rw-fast-io` の既定昇格は roadmap Phase 5A の Nightly 検証基準を満たすか否かで判断する。
   - 内部フィールド名（`enable_direct_io` 等）と JSON `direct_io` キーは当面残る。GUI は `direct_io` を読み続け、未知の JSON プロパティは無視されるため `ro_fast_io` の追加は互換性を壊さない。
   - `--direct-io` / `--no-direct-io` を削除する際は、GUI 設定ファイルの `EnableDirectIo` および既存スクリプトの移行案内が必要。
