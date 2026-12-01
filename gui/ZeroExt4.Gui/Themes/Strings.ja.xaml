@@ -102,7 +102,6 @@
     <sys:String x:Key="Str_AutoOpenExplorerCheck">マウント完了後にエクスプローラーで自動的に開く</sys:String>
     <sys:String x:Key="Str_AdvancedExpanderHeader">詳細設定・CLI コマンドプレビュー</sys:String>
     <sys:String x:Key="Str_DirectIoCheck">RO Fast I/O（エクステント直読、既定 ON）を有効にする（RO / Overlay 時。CLI: --ro-fast-io / --no-ro-fast-io）</sys:String>
-    <sys:String x:Key="Str_RwDirectIoNote">※ Read-Write モードでは整合性維持のため RO Fast I/O は自動的に無効化されます（高速化は --rw-fast-io で明示有効化）。</sys:String>
     <sys:String x:Key="Str_RwFastIoCheck">RW モードでバッチ連続エクステント高速 I/O を有効にする (--rw-fast-io・実験的)</sys:String>
     <sys:String x:Key="Str_RwFastIoNote">※ 既定の --rw は上流 e2fsprogs (libext2fs) 準拠の標準経路で動作します。--rw-fast-io を有効にすると独自のバッチ処理を使用するため、想定外の不具合による破損リスクが高まります。</sys:String>
     <sys:String x:Key="Str_CaseSensitiveCheck">ファイル名の大文字・小文字を区別する (--case-sensitive)</sys:String>
