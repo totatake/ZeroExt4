@@ -99,7 +99,7 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 
 | テスト関数 | 主な検証内容 |
 | :--- | :--- |
-| `test_direct_extent_deep_tree_and_holes` | RW＋RO Fast I/O 明示指定および `--ro-fast-io`＋`--no-ro-fast-io` 矛盾指定拒否 (`-EINVAL`)、RW 自動無効、既定 RO（RO Fast I/O 自動有効）での 8 断片・多段エクステント木 (`eh_depth >= 1`) 抽出＆スパース横断非アライン直読と `--no-ro-fast-io` 結果一致 |
+| `test_direct_extent_deep_tree_and_holes` | RW＋RO Fast I/O / `--no-ro-fast-io` 指定および `--ro-fast-io`＋`--no-ro-fast-io` 矛盾指定拒否 (`-EINVAL`)、RW 自動無効、既定 RO（RO Fast I/O 自動有効）での 8 断片・多段エクステント木 (`eh_depth >= 1`) 抽出＆スパース横断非アライン直読と `--no-ro-fast-io` 結果一致、さらに 20 断片＋先頭/中間スパースホールに対する `ext4_extent_extract_range`（スタック `inline_runs[8]` 維持／ヒープ昇格）および `--rw --rw-fast-io` VFS 読取検証 |
 | `test_extent_indirect_uninit_and_inline` | 既定 RO（RO Fast I/O ON）での従来型間接ブロック (`EXT4_STORAGE_INDIRECT`)、インラインデータ (`EXT4_INLINE_DATA_FL`)、未初期化エクステント (`is_uninit`) ゼロ埋め直読 |
 | `test_overlay_vfs_and_persistence` | Dirty ext4 の RO 下位マウント＋既定 RO Fast I/O 併用、Copy-up 書込・追記・再マウント永続性、ホワイトアウト (`.wh.*`)・不透過ディレクトリ、別 UUID イメージに対する `.wh.__ext4_lower_id` 拒否 (`-EINVAL`)、下位非破壊検証 |
 | `test_read_handle_cached_extents` | オープンハンドル (`ext4_file_handle_t.cached_extents`) 保持時のロックレス直読およびクローズ解放検証 |
@@ -127,7 +127,7 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 
 | テスト関数 | 主な検証内容 |
 | :--- | :--- |
-| `test_cli_option_conflicts` | `--ro`＋`--rw`、`--ro-fast-io`＋`--no-ro-fast-io`、`--rw` と RO Fast I/O 系フラグ、`--rw-fast-io` の `--rw` 非併用がすべて `stage":"args"`・`code:-22` (`-EINVAL`) で拒否されること |
+| `test_cli_option_conflicts` | `--ro`＋`--rw`、`--ro`＋`--overlay`、`--ro-fast-io`＋`--no-ro-fast-io`、`--rw` と RO Fast I/O 系フラグ、`--rw-fast-io` の `--rw` 非併用がすべて `stage":"args"`・`code:-22` (`-EINVAL`) で拒否されること |
 | `test_cli_deprecated_aliases` | 旧 `--direct-io` / `--no-direct-io` が受理され stderr に非推奨警告を出すこと、新表記では警告が出ないこと、旧／新表記の混在矛盾も拒否されること |
 
 ---

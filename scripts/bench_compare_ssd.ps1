@@ -554,7 +554,7 @@ int main(int argc, char **argv) {
     $backends = @(
         "Native NTFS",
         "ZeroExt4 (Standard)",
-        "ZeroExt4 (Default DIO)",
+        "ZeroExt4 (Default FastIO)",
         "WSL2 9P (\\wsl.localhost)",
         "WSL2 Linux Kernel (Ref)"
     )
@@ -563,7 +563,7 @@ int main(int argc, char **argv) {
     Write-Log "  Summary Comparison (MB/s)"
     Write-Log "========================================================================"
     $hdr = "{0,-23} | {1,11} | {2,11} | {3,11} | {4,11} | {5,11}" -f `
-        "Workload", "Native NTFS", "ZeroExt4 Std", "ZeroExt4 DIO", "WSL2 9P", "WSL2 Kernel"
+        "Workload", "Native NTFS", "ZeroExt4 Std", "ZeroExt4 RO", "WSL2 9P", "WSL2 Kernel"
     Write-Log $hdr
     Write-Log ("-" * $hdr.Length)
 

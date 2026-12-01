@@ -8,22 +8,22 @@ A high-performance **ext2 / ext3 / ext4** user-space filesystem driver, CLI tool
 
 ## Comparison & Benchmark Highlights
 
-- **Warm Read**: Up to **`10.5 GB/s`** / **`258K IOPS`** — **`55x–70x` faster than WSL2 (`\\wsl.localhost`)** and **`1.03x–1.07x` vs Native NTFS**
-- **Cold Real NVMe Read**: **`1,386 MB/s`** — **`20x` faster than upstream `libext2fs` default path** and **`10.9x` faster than WSL2 9P**
+- **Warm Read**: Up to **`10.8 GB/s`** / **`261K IOPS`** — **`53x–72x` faster than WSL2 (`\\wsl.localhost`)** and **`1.05x–1.10x` vs Native NTFS**
+- **Cold Real NVMe Read**: **`1,514 MB/s`** — **`19.3x` faster than upstream `libext2fs` default path** and **`9.7x` faster than WSL2 9P** (matching WSL2 Linux Kernel direct `1,510 MB/s`)
 - **Safety**: **Zero BSOD risk** in user space, plus non-destructive `--overlay` mode that never modifies the underlying ext4 volume
 
 | Approach | Mount Style | Warm Read (`1MB` / `4KB Rnd`) | Cold NVMe (`1MB`) | Modern ext4 | BSOD Risk | Non-Destructive Write |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`ZeroExt4` (Default RO / RO Fast I/O)** | **Drive (`L:` etc.)** | **`10,536` / `1,008 MB/s`**<br><sub>(`1.03x–1.07x` vs Native NTFS)</sub> | **`1,386 MB/s`** | **Yes (`libext2fs`)** | **Zero** | **Yes (`--overlay`)** |
-| **WSL2 (`wsl --mount` + 9P)** | UNC (`\\wsl.localhost`) | `193` / `18.3 MB/s`<br><sub>(`1/55–1/70` of `ZeroExt4`)</sub> | `127 MB/s` | Yes | Low (VM req.) | No |
+| **`ZeroExt4` (Default RO / RO Fast I/O)** | **Drive (`L:` etc.)** | **`10,795` / `1,020 MB/s`**<br><sub>(`1.05x–1.10x` vs Native NTFS)</sub> | **`1,514 MB/s`** | **Yes (`libext2fs`)** | **Zero** | **Yes (`--overlay`)** |
+| **WSL2 (`wsl --mount` + 9P)** | UNC (`\\wsl.localhost`) | `205` / `16.3 MB/s`<br><sub>(`1/53–1/72` of `ZeroExt4`)</sub> | `157 MB/s` | Yes | Low (VM req.) | No |
 | **Legacy Kernel FSD (`Ext2Fsd`, etc.)** | Drive | Fast | Fast | Partial / Legacy | **High** | No |
 | **Commercial Drivers / Viewers** | Drive / Viewer | Fast / Copy req. | Fast / Copy req. | Yes / Partial | Medium / Zero | No |
 
 ### How It Achieves This Speed
 
-- **Coalesced Contiguous Extent Direct Reads (Avoiding 4 KB Splits — 20x faster on Cold NVMe)**: Upstream `libext2fs` (`ext2fs_file_read`) iterates 4 KB blocks through `bmap`, `fs_lock`, and the block cache, dropping unbuffered physical SSD reads (`FILE_FLAG_NO_BUFFERING`) to `69.3 MB/s`. ZeroExt4 coalesces contiguous ext4 extents into large single physical `ReadFile` calls to saturate real NVMe bandwidth (`1,386 MB/s`).
-- **`FILE_FLAG_OVERLAPPED` + Lockless Parallel I/O (Eliminating Serialization — 35.9x on 8T VFS)**: Opening the backing volume with `FILE_FLAG_OVERLAPPED` (reusing per-thread FLS events) removes Windows kernel `FileObject->Lock` serialization, and releasing `fs_lock` before I/O allows multi-threaded reads to scale cleanly (with cached `O(log N)` extent-map lookup keeping layout resolution overhead minimal).
-- **NT Cache Manager Integration & Local Direct Path (Warm `10.5 GB/s` — 55x–70x over WSL2 9P)**: Running as a local WinFsp FSD avoids WSL2's (`\\wsl.localhost`) VM / 9P RPC roundtrips, and defaulting to `FileInfoTimeout = INFINITE` in Read-Only mode enables Windows NT Cache Manager (`CcCopyRead`) so repeated reads hit Native NTFS-class speed without entering user space.
+- **Coalesced Contiguous Extent Direct Reads (Avoiding 4 KB Splits — 19.3x faster on Cold NVMe)**: Upstream `libext2fs` (`ext2fs_file_read`) iterates 4 KB blocks through `bmap`, `fs_lock`, and the block cache, dropping unbuffered physical SSD reads (`FILE_FLAG_NO_BUFFERING`) to `78.6 MB/s`. ZeroExt4 coalesces contiguous ext4 extents into large single physical `ReadFile` calls to saturate real NVMe bandwidth (`1,514 MB/s`).
+- **`FILE_FLAG_OVERLAPPED` + Lockless Parallel I/O (Eliminating Serialization — 36.9x on 8T VFS)**: Opening the backing volume with `FILE_FLAG_OVERLAPPED` (reusing per-thread FLS events) removes Windows kernel `FileObject->Lock` serialization, and releasing `fs_lock` before I/O allows multi-threaded reads to scale cleanly (with cached `O(log N)` extent-map lookup keeping layout resolution overhead minimal).
+- **NT Cache Manager Integration & Local Direct Path (Warm `10.8 GB/s` — 53x–72x over WSL2 9P)**: Running as a local WinFsp FSD avoids WSL2's (`\\wsl.localhost`) VM / 9P RPC roundtrips, and defaulting to `FileInfoTimeout = INFINITE` in Read-Only mode enables Windows NT Cache Manager (`CcCopyRead`) so repeated reads hit Native NTFS-class speed without entering user space.
 - For data-path comparison diagrams, sequence diagrams, and benchmark methodology, see **[Overview, Comparisons & Use Cases](docs/overview.md)** and **[Performance Evaluation Report](docs/reports/performance-evaluation.md)** (Japanese docs).
 
 ## Key Use Cases
@@ -32,7 +32,7 @@ A high-performance **ext2 / ext3 / ext4** user-space filesystem driver, CLI tool
 - **ML Datasets / Video & 3D Asset Sharing**: Traverse large directories smoothly via a 16-shard positive/negative dentry cache and `FspGetDirInfoByName`.
 - **External Linux NVMe / microSD Recovery**: Inspect JBD2 dirty journals and mount read-only to safely recover Raspberry Pi / Jetson / Steam Deck / Linux server drives.
 - **Non-Destructive Embedded / VM Image (`.img`) Testing**: Isolate modifications in an NTFS `--overlay` while keeping the base `.img` untouched (offline CLI/GUI browsing works without WinFsp).
-- **Fast Access to Stopped WSL2 (`ext4.vhdx`) Images**: Bypass `\\wsl.localhost` (`18.3 MB/s`) and read files 55x+ faster on random 4KB workloads from native Windows tools.
+- **Fast Access to Stopped WSL2 (`ext4.vhdx`) Images**: Bypass `\\wsl.localhost` (`16.3 MB/s`) and read files 62x+ faster on random 4KB workloads from native Windows tools.
 
 See [docs/overview.md](docs/overview.md#3-実践ユースケース) for command examples and operational caveats.
 
