@@ -379,6 +379,6 @@ void ext4_evaluate_mount_advice(const ext4_probe_result_t *probe, ext4_mount_adv
     } else {
         out->read_write_allowed = 1;
         strcpy_s(out->rw_reason, sizeof(out->rw_reason),
-                 "Journal is clean; direct Read-Write (--rw) is available (non-journaled updates).");
+                 "Journal is clean; direct Read-Write (--rw-std / --rw-fast) is available (non-journaled updates).");
     }
 }

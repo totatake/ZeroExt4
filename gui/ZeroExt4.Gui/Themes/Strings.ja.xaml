@@ -101,9 +101,9 @@
     <sys:String x:Key="Str_SelectEmptyFolderBtn">空フォルダを選択...</sys:String>
     <sys:String x:Key="Str_AutoOpenExplorerCheck">マウント完了後にエクスプローラーで自動的に開く</sys:String>
     <sys:String x:Key="Str_AdvancedExpanderHeader">詳細設定・CLI コマンドプレビュー</sys:String>
-    <sys:String x:Key="Str_DirectIoCheck">RO Fast I/O（エクステント直読、既定 ON）を有効にする（RO / Overlay 時。CLI: --ro-fast-io / --no-ro-fast-io）</sys:String>
-    <sys:String x:Key="Str_RwFastIoCheck">RW モードでバッチ連続エクステント高速 I/O を有効にする (--rw-fast-io・実験的)</sys:String>
-    <sys:String x:Key="Str_RwFastIoNote">※ 既定の --rw は上流 e2fsprogs (libext2fs) 準拠の標準経路で動作します。--rw-fast-io を有効にすると独自のバッチ処理を使用するため、想定外の不具合による破損リスクが高まります。</sys:String>
+    <sys:String x:Key="Str_DirectIoCheck">RO Fast I/O（エクステント直読、既定 ON）を有効にする（RO / Overlay 時。CLI: --ro-fast / --ro-std, --overlay-fast / --overlay-std）</sys:String>
+    <sys:String x:Key="Str_RwFastIoCheck">RW モードでバッチ連続エクステント高速 I/O を有効にする (--rw-fast・実験的)</sys:String>
+    <sys:String x:Key="Str_RwFastIoNote">※ 既定の RW (--rw-std) は上流 e2fsprogs (libext2fs) 準拠の標準経路で動作します。--rw-fast を有効にすると独自のバッチ処理を使用するため、想定外の不具合による破損リスクが高まります。</sys:String>
     <sys:String x:Key="Str_CaseSensitiveCheck">ファイル名の大文字・小文字を区別する (--case-sensitive)</sys:String>
     <sys:String x:Key="Str_CaseSensitiveOverlayNote">※ Overlay モードでは Upperdir に NTFS の大文字・小文字区別属性を設定します（未対応ボリュームや非空フォルダでは失敗します）。</sys:String>
     <sys:String x:Key="Str_CacheBlocksLabel">LRU ブロックキャッシュ数:</sys:String>
@@ -384,7 +384,7 @@
 
     <!-- POSIX Ownership & Mode Defaults -->
     <sys:String x:Key="Str_PosixOwnerTitle">新規作成ファイルの POSIX 所有者・パーミッション設定</sys:String>
-    <sys:String x:Key="Str_PosixOwnerNote">既定値: UID=0, GID=0（空欄時は 0）、ファイル=0644、フォルダ=0755。--rw 新規作成時および Overlay 差分/.tar エクスポート時に適用されます（変更ファイルは Lower ext4 の uid/gid/mode を保持）。</sys:String>
+    <sys:String x:Key="Str_PosixOwnerNote">既定値: UID=0, GID=0（空欄時は 0）、ファイル=0644、フォルダ=0755。Read-Write (--rw-std / --rw-fast) 新規作成時および Overlay 差分/.tar エクスポート時に適用されます（変更ファイルは Lower ext4 の uid/gid/mode を保持）。</sys:String>
     <sys:String x:Key="Str_InheritOwnerCheck">親フォルダの UID / GID を自動継承する (--inherit-owner)</sys:String>
     <sys:String x:Key="Str_PosixUidLabel">UID:</sys:String>
     <sys:String x:Key="Str_PosixGidLabel">GID:</sys:String>

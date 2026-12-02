@@ -101,9 +101,9 @@
     <sys:String x:Key="Str_SelectEmptyFolderBtn">Select Empty Folder...</sys:String>
     <sys:String x:Key="Str_AutoOpenExplorerCheck">Automatically open in Explorer after mounting</sys:String>
     <sys:String x:Key="Str_AdvancedExpanderHeader">Advanced Options &amp; CLI Command Preview</sys:String>
-    <sys:String x:Key="Str_DirectIoCheck">Enable RO Fast I/O (extent direct read, default ON for RO / Overlay. CLI: --ro-fast-io / --no-ro-fast-io)</sys:String>
-    <sys:String x:Key="Str_RwFastIoCheck">Enable batched extent fast I/O in RW mode (--rw-fast-io, Experimental)</sys:String>
-    <sys:String x:Key="Str_RwFastIoNote">* Default --rw uses upstream e2fsprogs (libext2fs) I/O for maximum compatibility. Enabling --rw-fast-io uses custom batched extent allocation/reads and increases metadata-bug risk on unexpected edges.</sys:String>
+    <sys:String x:Key="Str_DirectIoCheck">Enable RO Fast I/O (extent direct read, default ON for RO / Overlay. CLI: --ro-fast / --ro-std, --overlay-fast / --overlay-std)</sys:String>
+    <sys:String x:Key="Str_RwFastIoCheck">Enable batched extent fast I/O in RW mode (--rw-fast, Experimental)</sys:String>
+    <sys:String x:Key="Str_RwFastIoNote">* Default RW (--rw-std) uses upstream e2fsprogs (libext2fs) I/O for maximum compatibility. Enabling --rw-fast uses custom batched extent allocation/reads and increases metadata-bug risk on unexpected edges.</sys:String>
     <sys:String x:Key="Str_CaseSensitiveCheck">Case-sensitive filenames (--case-sensitive)</sys:String>
     <sys:String x:Key="Str_CaseSensitiveOverlayNote">* In Overlay mode, enables NTFS per-directory case sensitivity on the Upperdir (fails on non-NTFS volumes or non-empty dirs without the attribute).</sys:String>
     <sys:String x:Key="Str_CacheBlocksLabel">LRU Block Cache Size:</sys:String>
@@ -384,7 +384,7 @@
 
     <!-- POSIX Ownership & Mode Defaults -->
     <sys:String x:Key="Str_PosixOwnerTitle">POSIX Ownership &amp; Permissions for Newly Created Files</sys:String>
-    <sys:String x:Key="Str_PosixOwnerNote">Defaults: UID=0, GID=0 (blank = 0), file mode=0644, dir mode=0755. Used for --rw new files/dirs and Overlay diff/.tar export (modified files preserve lower ext4 uid/gid/mode).</sys:String>
+    <sys:String x:Key="Str_PosixOwnerNote">Defaults: UID=0, GID=0 (blank = 0), file mode=0644, dir mode=0755. Used for Read-Write (--rw-std / --rw-fast) new files/dirs and Overlay diff/.tar export (modified files preserve lower ext4 uid/gid/mode).</sys:String>
     <sys:String x:Key="Str_InheritOwnerCheck">Inherit parent directory UID / GID (--inherit-owner)</sys:String>
     <sys:String x:Key="Str_PosixUidLabel">UID:</sys:String>
     <sys:String x:Key="Str_PosixGidLabel">GID:</sys:String>

@@ -147,7 +147,7 @@ function Start-ZeroExt4Mount {
     param([string]$PhysPath, [bool]$RoFastIo)
     Remove-Item -Force -ErrorAction SilentlyContinue $MountOut, $MountErr
     $argList = @("mount", "--source", $PhysPath, "--partition", "1", "--mountpoint", $MountDrive)
-    if (-not $RoFastIo) { $argList += "--no-ro-fast-io" }
+    $argList += if ($RoFastIo) { "--ro-fast" } else { "--ro-std" }
 
     $script:ZeroExt4Proc = Start-Process -FilePath $ExeCli -ArgumentList $argList -PassThru -NoNewWindow -RedirectStandardOutput $MountOut -RedirectStandardError $MountErr
     $mountedFile = "$MountDrive\model.gguf"
@@ -366,7 +366,7 @@ echo "Initialized GPT + ext4 on $PART ($FILE_MB MB /model.gguf)"
     foreach ($l in $extOut) { Write-Log "  $($l.ToString().TrimEnd())" }
     Write-Log ""
 
-    Write-Log "=== [2/5] ZeroExt4 (Standard: --no-ro-fast-io, $physPath -> $MountDrive) ==="
+    Write-Log "=== [2/5] ZeroExt4 (Standard: --ro-std, $physPath -> $MountDrive) ==="
     Start-ZeroExt4Mount -PhysPath $physPath -RoFastIo $false
     foreach ($t in $suite) {
         Invoke-WinBench -Backend "ZeroExt4 (Standard)" -TargetPath "$MountDrive\model.gguf" -ChunkKB $t.KB -CacheMode $t.Cache -AccessPattern $t.Pat -WarmMode $t.Warm -WorkloadLabel $t.Label

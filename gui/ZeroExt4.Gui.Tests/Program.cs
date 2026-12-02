@@ -233,9 +233,9 @@ namespace ZeroExt4.Gui.Tests
                 TraceOutputPath = @"D:\my traces\zeroext4 trace.json",
             };
             List<string> roArgs = ZeroExt4ArgBuilder.BuildMountArgs(roReq, "Local\\Evt1", true, 1000);
-            Assert(!roArgs.Contains("--rw"), "RO should not have --rw");
-            Assert(!roArgs.Contains("--no-ro-fast-io"), "RO with FastIO on should not pass --no-ro-fast-io");
-            Assert(!roArgs.Contains("--no-direct-io"), "RO must not pass the deprecated --no-direct-io");
+            Assert(roArgs.Contains("--ro-fast"), "RO with FastIO on must pass --ro-fast");
+            Assert(!roArgs.Contains("--ro-std") && !roArgs.Contains("--rw-std") && !roArgs.Contains("--rw-fast"), "RO must not pass std or rw flags");
+            Assert(!roArgs.Contains("--no-ro-fast-io") && !roArgs.Contains("--no-direct-io"), "RO must not pass removed legacy flags");
             Assert(roArgs.Contains("--stop-event") && roArgs.Contains("Local\\Evt1"), "stop-event present");
             Assert(roArgs.Contains("--json-events"), "json-events present");
             Assert(roArgs.Contains("--stats-interval") && roArgs.Contains("1000"), "stats-interval present");
@@ -251,8 +251,8 @@ namespace ZeroExt4.Gui.Tests
             roReq.EnableDirectIo = false;
             roReq.CaseSensitive = true;
             List<string> roNoDirect = ZeroExt4ArgBuilder.BuildMountArgs(roReq);
-            Assert(roNoDirect.Contains("--no-ro-fast-io"), "RO with FastIO off must pass --no-ro-fast-io");
-            Assert(!roNoDirect.Contains("--no-direct-io"), "RO must not pass the deprecated --no-direct-io alias");
+            Assert(roNoDirect.Contains("--ro-std"), "RO with FastIO off must pass --ro-std");
+            Assert(!roNoDirect.Contains("--ro-fast"), "RO with FastIO off must not pass --ro-fast");
             Assert(roNoDirect.Contains("--case-sensitive"), "CaseSensitive must pass --case-sensitive");
 
             var ovReq = new MountRequest
@@ -266,14 +266,14 @@ namespace ZeroExt4.Gui.Tests
                 CacheBlocks = 4096,
             };
             List<string> ovArgs = ZeroExt4ArgBuilder.BuildMountArgs(ovReq);
-            Assert(ovArgs.Contains("--overlay") && ovArgs.Contains(@"D:\ext4_upper"), "Overlay args present");
-            Assert(!ovArgs.Contains("--rw"), "Overlay must never combine --rw");
-            Assert(!ovArgs.Contains("--no-ro-fast-io"), "Overlay with FastIO on must not pass --no-ro-fast-io");
+            Assert(ovArgs.Contains("--overlay-fast") && ovArgs.Contains(@"D:\ext4_upper"), "Overlay fast args present");
+            Assert(!ovArgs.Contains("--overlay-std") && !ovArgs.Contains("--rw-std") && !ovArgs.Contains("--rw-fast"), "Overlay fast must not combine other mode flags");
             Assert(ovArgs.Contains("--cache-blocks") && ovArgs.Contains("4096"), "custom cache blocks");
 
             ovReq.EnableDirectIo = false;
             List<string> ovNoFast = ZeroExt4ArgBuilder.BuildMountArgs(ovReq);
-            Assert(ovNoFast.Contains("--no-ro-fast-io"), "Overlay with FastIO off must pass --no-ro-fast-io");
+            Assert(ovNoFast.Contains("--overlay-std") && ovNoFast.Contains(@"D:\ext4_upper"), "Overlay with FastIO off must pass --overlay-std");
+            Assert(!ovNoFast.Contains("--overlay-fast"), "Overlay with FastIO off must not pass --overlay-fast");
             ovReq.EnableDirectIo = true;
 
             var rwReq = new MountRequest
@@ -286,20 +286,19 @@ namespace ZeroExt4.Gui.Tests
                 ForceDirty = false,
             };
             List<string> rwArgs = ZeroExt4ArgBuilder.BuildMountArgs(rwReq);
-            Assert(rwArgs.Contains("--rw"), "RW must include --rw");
+            Assert(rwArgs.Contains("--rw-std"), "Default RW must include --rw-std");
             Assert(rwArgs.Contains("--ro-fallback"), "RW with fallback must include --ro-fallback");
-            Assert(!rwArgs.Contains("--direct-io") && !rwArgs.Contains("--no-direct-io"), "RW must not pass deprecated direct-io flags");
-            Assert(!rwArgs.Contains("--ro-fast-io") && !rwArgs.Contains("--no-ro-fast-io"), "RW must not pass ro-fast-io flags");
-            Assert(!rwArgs.Contains("--rw-fast-io"), "Default RW must not pass --rw-fast-io");
+            Assert(!rwArgs.Contains("--rw-fast") && !rwArgs.Contains("--ro-fast") && !rwArgs.Contains("--ro-std"), "Default RW must not pass fast or ro flags");
+            Assert(!rwArgs.Contains("--rw") && !rwArgs.Contains("--rw-fast-io") && !rwArgs.Contains("--direct-io") && !rwArgs.Contains("--no-direct-io"), "RW must not pass removed legacy flags");
 
             rwReq.EnableRwFastIo = true;
             List<string> rwFastArgs = ZeroExt4ArgBuilder.BuildMountArgs(rwReq);
-            Assert(rwFastArgs.Contains("--rw-fast-io"), "RW with EnableRwFastIo must pass --rw-fast-io");
+            Assert(rwFastArgs.Contains("--rw-fast") && !rwFastArgs.Contains("--rw-std"), "RW with EnableRwFastIo must pass --rw-fast");
 
             roReq.EnableRwFastIo = true;
             ovReq.EnableRwFastIo = true;
-            Assert(!ZeroExt4ArgBuilder.BuildMountArgs(roReq).Contains("--rw-fast-io"), "RO must not pass --rw-fast-io");
-            Assert(!ZeroExt4ArgBuilder.BuildMountArgs(ovReq).Contains("--rw-fast-io"), "Overlay must not pass --rw-fast-io");
+            Assert(!ZeroExt4ArgBuilder.BuildMountArgs(roReq).Contains("--rw-fast"), "RO must not pass --rw-fast");
+            Assert(!ZeroExt4ArgBuilder.BuildMountArgs(ovReq).Contains("--rw-fast"), "Overlay must not pass --rw-fast");
 
             // Ownership & permission options
             rwReq.CreateUid = 1000;
@@ -718,7 +717,7 @@ namespace ZeroExt4.Gui.Tests
                 Assert(vm.ShowDirtyRwWarning, "ShowDirtyRwWarning visible in RW mode");
                 Assert(!vm.DirectIoEditable, "DirectIO disabled in RW mode");
                 Assert(!vm.EffectiveDirectIo, "EffectiveDirectIo false in RW mode");
-                Assert(vm.CliPreviewCommand.Contains("--rw"), "CLI preview shows --rw");
+                Assert(vm.CliPreviewCommand.Contains("--rw-std"), "CLI preview shows --rw-std");
                 Assert(!vm.CanMount, "Dirty partition RW mount must be blocked unless ForceDirty is enabled");
                 vm.ForceDirty = true;
                 Assert(vm.CanMount, "Dirty partition RW mount allowed only when ForceDirty is explicitly checked");

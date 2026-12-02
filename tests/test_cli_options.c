@@ -65,108 +65,120 @@ static int run_cli(char *out, size_t out_sz, const char *args) {
 }
 
 /*
- * Option-scheme CLI contract (see docs/reports/direct-io-rw-fast-io-integration-study.md):
- *   --ro / --rw / --ro-fast-io / --no-ro-fast-io / --rw-fast-io
+ * Option-scheme CLI contract:
+ *   [--ro-fast | --ro-std | --rw-std | --rw-fast | --overlay-fast <dir> | --overlay-std <dir>]
  * Every case uses a non-existent --source so no WinFsp mount point is ever created:
- * conflicts must fail at stage "args", accepted flags must fail at stage "vfs_mount".
+ * conflicts and removed flags must fail at stage "args", accepted flags must fail at stage "vfs_mount".
  */
 static int test_cli_option_conflicts(void) {
+    static const char *const conflict_cases[] = {
+        "--ro-fast --ro-std",
+        "--ro-fast --rw-std",
+        "--ro-std --overlay-fast C:\\dummy_upper",
+        "--rw-std --rw-fast",
+        "--overlay-fast C:\\dummy_upper --overlay-std C:\\dummy_upper",
+        "--rw-fast --overlay-std C:\\dummy_upper"
+    };
     char args[2048];
     char out[4096];
     int rc;
 
-    /* 1. --ro and --rw are mutually exclusive */
-    snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --ro --rw --json-events", g_cli_missing_src);
-    rc = run_cli(out, sizeof(out), args);
-    TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
-    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
-    TEST_ASSERT(strstr(out, "--ro and --rw cannot be used together") != NULL);
+    for (size_t i = 0; i < sizeof(conflict_cases) / sizeof(conflict_cases[0]); i++) {
+        snprintf(args, sizeof(args),
+                 "mount --source \"%s\" --mountpoint Z: %s --json-events",
+                 g_cli_missing_src, conflict_cases[i]);
+        rc = run_cli(out, sizeof(out), args);
+        TEST_ASSERT_EQ_INT(1, rc);
+        TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
+        TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
+        TEST_ASSERT(strstr(out, "are mutually exclusive") != NULL);
+    }
 
-    /* 2. --ro-fast-io and --no-ro-fast-io are mutually exclusive */
+    /* Missing upperdir path for --overlay-fast / --overlay-std */
     snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --ro-fast-io --no-ro-fast-io --json-events",
-             g_cli_missing_src);
-    rc = run_cli(out, sizeof(out), args);
-    TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
-    TEST_ASSERT(strstr(out, "--ro-fast-io and --no-ro-fast-io cannot be used together") != NULL);
-
-    /* 3. --ro-fast-io requires Read-Only / --overlay mode */
-    snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --rw --ro-fast-io --json-events", g_cli_missing_src);
-    rc = run_cli(out, sizeof(out), args);
-    TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
-    TEST_ASSERT(strstr(out, "--ro-fast-io is only supported in Read-Only") != NULL);
-
-    /* 4. --no-ro-fast-io is not applicable to Read-Write mode */
-    snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --rw --no-ro-fast-io --json-events", g_cli_missing_src);
-    rc = run_cli(out, sizeof(out), args);
-    TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
-    TEST_ASSERT(strstr(out, "--no-ro-fast-io is only supported in Read-Only") != NULL);
-
-    /* 5. --rw-fast-io still requires --rw */
-    snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --rw-fast-io --json-events", g_cli_missing_src);
-    rc = run_cli(out, sizeof(out), args);
-    TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
-    TEST_ASSERT(strstr(out, "--rw-fast-io is only supported with --rw") != NULL);
-
-    /* 6. --ro and --overlay are mutually exclusive */
-    snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --ro --overlay C:\\dummy_upper --json-events",
+             "mount --source \"%s\" --mountpoint Z: --json-events --overlay-fast",
              g_cli_missing_src);
     rc = run_cli(out, sizeof(out), args);
     TEST_ASSERT_EQ_INT(1, rc);
     TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
     TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
-    TEST_ASSERT(strstr(out, "--ro and --overlay cannot be used together") != NULL);
+
+    snprintf(args, sizeof(args),
+             "mount --source \"%s\" --mountpoint Z: --json-events --overlay-std",
+             g_cli_missing_src);
+    rc = run_cli(out, sizeof(out), args);
+    TEST_ASSERT_EQ_INT(1, rc);
+    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
+
+    /* --ignore-csum-errors is not allowed in RW modes */
+    snprintf(args, sizeof(args),
+             "mount --source \"%s\" --mountpoint Z: --rw-std --ignore-csum-errors --json-events",
+             g_cli_missing_src);
+    rc = run_cli(out, sizeof(out), args);
+    TEST_ASSERT_EQ_INT(1, rc);
+    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
+    TEST_ASSERT(strstr(out, "--ignore-csum-errors is only supported") != NULL);
+
+    snprintf(args, sizeof(args),
+             "mount --source \"%s\" --mountpoint Z: --rw-fast --ignore-csum-errors --json-events",
+             g_cli_missing_src);
+    rc = run_cli(out, sizeof(out), args);
+    TEST_ASSERT_EQ_INT(1, rc);
+    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
 
     return 0;
 }
 
 static int test_cli_removed_legacy_options(void) {
+    static const struct {
+        const char *cli_flag;
+        const char *expected_substr;
+    } legacy_cases[] = {
+        { "--no-direct-io",  "--no-direct-io was removed; use --ro-std" },
+        { "--direct-io",     "--direct-io was removed; use --ro-fast" },
+        { "--no-ro-fast-io", "--no-ro-fast-io was removed; use --ro-std" },
+        { "--ro-fast-io",    "--ro-fast-io was removed; use --ro-fast" },
+        { "--rw-fast-io",    "--rw-fast-io was removed; use --rw-fast instead." },
+        { "--ro",            "--ro was removed; use --ro-fast (default) or --ro-std instead." },
+        { "--rw",            "--rw was removed; use --rw-std or --rw-fast instead." },
+        { "--overlay C:\\dummy_upper", "--overlay was removed from mount; use --overlay-fast" }
+    };
+    static const char *const valid_cases[] = {
+        "",
+        "--ro-fast",
+        "--ro-std",
+        "--rw-std",
+        "--rw-fast",
+        "--overlay-fast C:\\dummy_upper",
+        "--overlay-std C:\\dummy_upper"
+    };
     char args[2048];
     char out[4096];
     int rc;
 
-    /* 1. Legacy --no-direct-io was removed and must fail cleanly at stage "args" (-EINVAL). */
-    snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --no-direct-io --json-events", g_cli_missing_src);
-    rc = run_cli(out, sizeof(out), args);
-    TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
-    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
-    TEST_ASSERT(strstr(out, "--no-direct-io was removed; use --no-ro-fast-io instead.") != NULL);
+    for (size_t i = 0; i < sizeof(legacy_cases) / sizeof(legacy_cases[0]); i++) {
+        snprintf(args, sizeof(args),
+                 "mount --source \"%s\" --mountpoint Z: %s --json-events",
+                 g_cli_missing_src, legacy_cases[i].cli_flag);
+        rc = run_cli(out, sizeof(out), args);
+        TEST_ASSERT_EQ_INT(1, rc);
+        TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
+        TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
+        TEST_ASSERT(strstr(out, legacy_cases[i].expected_substr) != NULL);
+    }
 
-    /* 2. Legacy --direct-io was removed and must fail cleanly at stage "args" (-EINVAL). */
-    snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --direct-io --json-events", g_cli_missing_src);
-    rc = run_cli(out, sizeof(out), args);
-    TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") != NULL);
-    TEST_ASSERT(strstr(out, "\"code\":-22") != NULL);
-    TEST_ASSERT(strstr(out, "--direct-io was removed; use --ro-fast-io instead.") != NULL);
-
-    /* 3. Current --ro / --ro-fast-io / --no-ro-fast-io spellings pass args parsing. */
-    snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --ro --ro-fast-io --json-events", g_cli_missing_src);
-    rc = run_cli(out, sizeof(out), args);
-    TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") == NULL);
-    TEST_ASSERT(strstr(out, "\"stage\":\"vfs_mount\"") != NULL);
-
-    snprintf(args, sizeof(args),
-             "mount --source \"%s\" --mountpoint Z: --no-ro-fast-io --json-events", g_cli_missing_src);
-    rc = run_cli(out, sizeof(out), args);
-    TEST_ASSERT_EQ_INT(1, rc);
-    TEST_ASSERT(strstr(out, "\"stage\":\"args\"") == NULL);
-    TEST_ASSERT(strstr(out, "\"stage\":\"vfs_mount\"") != NULL);
+    for (size_t i = 0; i < sizeof(valid_cases) / sizeof(valid_cases[0]); i++) {
+        snprintf(args, sizeof(args),
+                 "mount --source \"%s\" --mountpoint Z: %s --json-events",
+                 g_cli_missing_src, valid_cases[i]);
+        rc = run_cli(out, sizeof(out), args);
+        TEST_ASSERT_EQ_INT(1, rc);
+        TEST_ASSERT(strstr(out, "\"stage\":\"args\"") == NULL);
+        TEST_ASSERT(strstr(out, "\"stage\":\"vfs_mount\"") != NULL);
+    }
 
     return 0;
 }

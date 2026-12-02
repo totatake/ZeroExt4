@@ -1,6 +1,6 @@
 # ロードマップ
 
-本書は **ZeroExt4**（`v0.12.0` 時点：`zeroext4.exe` ユーザー空間ドライバ／CLI ＆ `ZeroExt4Gui.exe` デスクトップアプリ）の完了済みマイルストーンと、今後の安全強化・運用性向上・ext4 互換性拡充のロードマップを管理するものである。詳細な変更履歴は [CHANGELOG.md](../CHANGELOG.md) を参照されたい。
+本書は **ZeroExt4**（`v0.13.0` 時点：`zeroext4.exe` ユーザー空間ドライバ／CLI ＆ `ZeroExt4Gui.exe` デスクトップアプリ）の完了済みマイルストーンと、今後の安全強化・運用性向上・ext4 互換性拡充のロードマップを管理するものである。詳細な変更履歴は [CHANGELOG.md](../CHANGELOG.md) を参照されたい。
 
 ---
 
@@ -25,6 +25,7 @@
 | `v0.11.1` | 2026-11-28 | ケース非区別環境での実ディレクトリ／自己参照 symlink 共存時のオープン不具合修正（`dentry_cache` 衝突ガード・Overlay `lower_ino` 分離・Copy-up 後実表記解決）、リリースアーカイブへ [利用ガイド](guides/usage.md) 同梱（CTest 57 関数・GUI 12 テスト） |
 | `v0.11.2` | 2026-11-29 | CI `--overlay` における祖先ディレクトリ・既存 leaf の 3 段優先順位ケース正規化（[ADR-0014](adr/0014-overlay-ancestor-case-normalization.md)：`Upper NTFS > Lower ext4 > 要求表記`、`rename` 宛先 leaf 保持・`test_overlay_ancestor_case_normalization` 追加・CTest 58 関数／GUI 12 テスト）、Phase 4〜5 ロードマップ具体化 |
 | `v0.12.0` | 2026-12-01 | エクステント配置解決の単一レイヤー化（[ADR-0015](adr/0015-extent-resolution-single-layer-and-fast-io-options.md)：`src/extent/extent_walk.{h,c}` 集約、`--rw --rw-fast-io` の範囲限定＋スタック優先抽出 `ext4_extent_extract_range()` ＆ `ext4_extent_pread_cached()` 統合）、マウントオプション体系の対称化（`--ro` / `--ro-fast-io` / `--no-ro-fast-io` 正規化、旧 `--direct-io` / `--no-direct-io` 削除、JSON `ro_fast_io` 併記、GUI RW モード時の `RO Fast I/O` 非表示化）、`cli_options` スイート追加（CTest 7 スイート 60 関数・GUI 12 テスト）、[性能評価レポート](reports/performance-evaluation.md) `v0.12.0` 全項目再計測 |
+| `v0.13.0` | 2026-12-02 | `mount` オプションを完全排他の 6 択（`--ro-fast` [既定] / `--ro-std` / `--rw-std` / `--rw-fast` / `--overlay-fast` / `--overlay-std`）へ統一し、旧マウントフラグ（`--ro` / `--rw` / `--overlay` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io`）を完全廃止（`-EINVAL` 明示拒否）、GUI・テスト・ベンチスクリプト・ドキュメント一式を更新 |
 
 ---
 

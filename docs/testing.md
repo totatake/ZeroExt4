@@ -123,12 +123,12 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 
 ### 2.7 `cli_options` ([tests/test_cli_options.c](../tests/test_cli_options.c))
 
-`zeroext4.exe` をサブプロセスとして起動し、`mount` のマウントオプション体系（`--ro` / `--rw` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io`）と削除済み旧フラグの明示拒否を stdout＋stderr 統合キャプチャで検証します。存在しない `--source` を指定するため WinFsp レイヤーには到達せず、実際のドライブ定義は作成しません。
+`zeroext4.exe` をサブプロセスとして起動し、`mount` の排他 6 オプション体系（`--ro-fast` / `--ro-std` / `--rw-std` / `--rw-fast` / `--overlay-fast` / `--overlay-std`）と削除済み旧フラグの明示拒否を stdout＋stderr 統合キャプチャで検証します。存在しない `--source` を指定するため WinFsp レイヤーには到達せず、実際のドライブ定義は作成しません。
 
 | テスト関数 | 主な検証内容 |
 | :--- | :--- |
-| `test_cli_option_conflicts` | `--ro`＋`--rw`、`--ro`＋`--overlay`、`--ro-fast-io`＋`--no-ro-fast-io`、`--rw` と RO Fast I/O 系フラグ、`--rw-fast-io` の `--rw` 非併用がすべて `stage":"args"`・`code:-22` (`-EINVAL`) で拒否されること |
-| `test_cli_removed_legacy_options` | 削除済み `--direct-io` / `--no-direct-io` が `stage":"args"`・`code:-22` (`-EINVAL`) で移行案内付き拒否されること、現行の `--ro` / `--ro-fast-io` / `--no-ro-fast-io` が引数検証を通過すること |
+| `test_cli_option_conflicts` | 排他 6 モードの併用、`--overlay-fast` / `--overlay-std` のパス欠落、`--rw-std` / `--rw-fast` での `--ignore-csum-errors` 併用がすべて `stage":"args"`・`code:-22` (`-EINVAL`) で拒否されること |
+| `test_cli_removed_legacy_options` | 削除済み旧フラグ（`--ro` / `--rw` / `--overlay` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io` / `--direct-io` / `--no-direct-io`）が `stage":"args"`・`code:-22` (`-EINVAL`) で移行案内付き拒否されること、および現行 6 モード（＋既定無指定）が引数検証を通過すること |
 
 ---
 

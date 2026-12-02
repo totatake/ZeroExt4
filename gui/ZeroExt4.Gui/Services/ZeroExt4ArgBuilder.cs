@@ -152,21 +152,13 @@ namespace ZeroExt4.Gui.Services
                 case MountMode.Overlay:
                     if (!string.IsNullOrWhiteSpace(req.OverlayUpperDir))
                     {
-                        args.Add("--overlay");
+                        args.Add(req.EnableDirectIo ? "--overlay-fast" : "--overlay-std");
                         args.Add(req.OverlayUpperDir.Trim());
-                    }
-                    if (!req.EnableDirectIo)
-                    {
-                        args.Add("--no-ro-fast-io");
                     }
                     break;
 
                 case MountMode.ReadWrite:
-                    args.Add("--rw");
-                    if (req.EnableRwFastIo)
-                    {
-                        args.Add("--rw-fast-io");
-                    }
+                    args.Add(req.EnableRwFastIo ? "--rw-fast" : "--rw-std");
                     if (req.RoFallbackOnDirty)
                     {
                         args.Add("--ro-fallback");
@@ -179,10 +171,7 @@ namespace ZeroExt4.Gui.Services
 
                 case MountMode.ReadOnly:
                 default:
-                    if (!req.EnableDirectIo)
-                    {
-                        args.Add("--no-ro-fast-io");
-                    }
+                    args.Add(req.EnableDirectIo ? "--ro-fast" : "--ro-std");
                     break;
             }
 

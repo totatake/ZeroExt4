@@ -206,8 +206,8 @@ function Stop-ZeroExt4Mount {
 }
 
 $modeMap = @{
-    "rw-default" = @("--rw")
-    "rw-fast-io" = @("--rw", "--rw-fast-io")
+    "rw-default" = @("--rw-std")
+    "rw-fast-io" = @("--rw-fast")
 }
 
 $overallFailed = $false

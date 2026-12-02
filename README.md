@@ -40,8 +40,8 @@ See [docs/overview.md](docs/overview.md#3-実践ユースケース) for command 
 
 - **Upstream `e2fsprogs` (`libext2fs` `1.47.4`)**: Supports 64-bit blocks, ext4 extents (`EXT4_EXTENTS_FL`), 256B+ inodes (nanosecond timestamps, `crtime`), `metadata_csum` (CRC32C), HTree directories, and WinFsp Reparse Point symlinks (`IO_REPARSE_TAG_SYMLINK`).
 - **2-Tier High-Speed WinFsp Pipeline**: Read-only mounts default to `FileInfoTimeout = INFINITE` (`CcCopyRead` / `Mm`) alongside `PassQueryDirectoryFileName = 1`, `FspGetDirInfoByName`, early `Marker` skipping, and single-pass Open/Write Stat.
-- **RO Fast I/O Engine (Default ON for RO / Overlay; disable with `--no-ro-fast-io`)**: Uses open-handle `cached_extents`, a 16-shard `extent_cache`, `O(log N)` binary search (extent-resolution layer shared with `--rw-fast-io` reads), and lockless parallel physical-sector reads (`win32_io_pread_direct`). Automatically disabled in `--rw` mode.
-- **Non-Destructive NTFS Overlay Mount (`--overlay`)**: Keeps the lower ext4 volume strictly read-only while redirecting copy-up writes, new files, and whiteout deletions (`.wh.*`) to an NTFS folder with O(1) hash maps, v2 `.wh.__ext4_lower_id` guard, `--case-sensitive` (`FileCaseSensitiveInfo`) support, configurable POSIX ownership/permissions (`--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode`), and `overlay <status|diff|validate|export|reset>` management tools.
+- **RO Fast I/O Engine (`--ro-fast` default / `--overlay-fast`; use `--ro-std` / `--overlay-std` for standard path)**: Uses open-handle `cached_extents`, a 16-shard `extent_cache`, `O(log N)` binary search (extent-resolution layer shared with `--rw-fast` reads), and lockless parallel physical-sector reads (`win32_io_pread_direct`). Never used in RW modes (`--rw-std` / `--rw-fast`).
+- **Non-Destructive NTFS Overlay Mount (`--overlay-fast` / `--overlay-std`)**: Keeps the lower ext4 volume strictly read-only while redirecting copy-up writes, new files, and whiteout deletions (`.wh.*`) to an NTFS folder with O(1) hash maps, v2 `.wh.__ext4_lower_id` guard, `--case-sensitive` (`FileCaseSensitiveInfo`) support, configurable POSIX ownership/permissions (`--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode`), and `overlay <status|diff|validate|export|reset>` management tools.
 - **Native Windows Async I/O, Diagnostics & Safety Guards**: Eliminates `FileObject->Lock` contention via `FILE_FLAG_OVERLAPPED` + FLS events, performs 4KB RMW, enforces GPT/MBR/EBR partition boundary clamping, blocks unsafe RW mounts on dirty JBD2 journals (`--ro-fallback`) or unsupported ext4 features (`encrypt`/`verity`/`s_journal_dev`), guards Windows reserved names (`CON`/`NUL`/etc.), provides read-only `fsck-lite` & `doctor` diagnostics, and verifies WinFsp/ext4 ownership on `unmount`.
 - **Perfetto Tracing (`--trace`) & Zero-Patch `e2fsprogs`**: Exports lockless thread-local trace spans for [Perfetto UI](https://ui.perfetto.dev/) with zero overhead when off, while isolating MSVC compatibility shims in `compat/`.
 
@@ -79,17 +79,17 @@ zeroext4.exe inspect test.img
 zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L:
 
 # Non-destructive Overlay mount (ext4 stays RO; changes saved to NTFS Upperdir)
-zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --overlay D:\ext4_upper
+zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --overlay-fast D:\ext4_upper
 
-# Direct Read-Write mount (upstream e2fsprogs default; add --rw-fast-io for opt-in batched I/O) and safe unmount
-zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --rw
+# Direct Read-Write mount (--rw-std = upstream e2fsprogs, --rw-fast = experimental batched I/O) and safe unmount
+zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --rw-std
 zeroext4.exe unmount L:
 ```
 
 See [Usage Guide](docs/guides/usage.md) for the complete GUI walkthrough, offline image commands (`mkfs` / `ls` / `cat` / `write`), and all CLI flags.
 
 > [!WARNING]
-> **Data-corruption risk in `--rw` mode**: Direct Read-Write (`--rw`) modifies ext4 metadata and data blocks directly via `libext2fs` without JBD2 transaction journaling. Unexpected process termination, power loss, or an edge-case bug during `--rw` writes can corrupt the ext4 filesystem. Back up important data beforehand, or prefer `--overlay` to keep the underlying ext4 volume strictly Read-Only.
+> **Data-corruption risk in `--rw-std` / `--rw-fast` modes**: Direct Read-Write (`--rw-std` / `--rw-fast`) modifies ext4 metadata and data blocks directly via `libext2fs` without JBD2 transaction journaling. Unexpected process termination, power loss, or an edge-case bug during RW writes can corrupt the ext4 filesystem. Back up important data beforehand, or prefer `--overlay-fast` / `--overlay-std` to keep the underlying ext4 volume strictly Read-Only.
 
 ## Documentation
 

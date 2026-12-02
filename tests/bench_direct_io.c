@@ -438,8 +438,8 @@ static int run_rw_mode_suite(void) {
         }
 
         printf("\n=== Mode: %s ===\n",
-               fast ? "--rw --rw-fast-io (Batched Extent I/O)"
-                    : "--rw (Default e2fsprogs ext2fs_file_read/write)");
+               fast ? "--rw-fast (Batched Extent I/O)"
+                    : "--rw-std (Default e2fsprogs ext2fs_file_read/write)");
         failed |= run_rw_write_bench("RW 1T Write Seq  1MB (64MB)", ctx, ino_1m, 1024U * 1024U, 64, 0);
         failed |= run_rw_write_bench("RW 1T Write Seq 64KB (64MB)", ctx, ino_64k, 64U * 1024U, 1024, 0);
         failed |= run_rw_write_bench("RW 1T Overwrite 64KB (64MB)", ctx, ino_64k, 64U * 1024U, 1024, 0);
@@ -460,9 +460,9 @@ static int run_rw_mode_suite(void) {
 static void print_usage(const char *prog) {
     printf("Usage:\n");
     printf("  %s [--trace <output_json>] [--trace-events <N>]\n", prog);
-    printf("      Run in-process VFS read benchmark (RO --no-ro-fast-io vs RO Fast I/O ON)\n");
+    printf("      Run in-process VFS read benchmark (--ro-std vs --ro-fast)\n");
     printf("  %s --rw-bench [--trace <output_json>] [--trace-events <N>]\n", prog);
-    printf("      Run in-process --rw write/read benchmark\n");
+    printf("      Run in-process --rw-std / --rw-fast write/read benchmark\n");
     printf("  %s --read <file_path> <chunk_kb> [unbuf|cached] [seq|rnd] [warm|cold] [ops] [--trace <output_json>]\n", prog);
     printf("  %s --winfsp-read <file_path> <chunk_kb> [unbuf|cached] [seq|rnd] [warm|cold] [ops] [--trace <output_json>]\n", prog);
     printf("      Benchmark Win32 ReadFile throughput against NTFS, WinFsp, or UNC paths\n");
@@ -567,7 +567,7 @@ int main(int argc, char **argv) {
         cfg.read_only = 1;
         cfg.max_cache_blocks = 2048;
         cfg.case_insensitive = 1;
-        /* mode=0 verifies --no-ro-fast-io fallback; mode=1 verifies RO default (RO Fast I/O ON) */
+        /* mode=0 verifies --ro-std fallback; mode=1 verifies --ro-fast default */
         cfg.disable_direct_io = (mode == 0) ? 1 : 0;
 
         if (ext4_vfs_mount(&cfg, &ctx) != 0) {
@@ -596,8 +596,8 @@ int main(int argc, char **argv) {
         }
 
         printf("\n=== Mode: %s ===\n",
-               mode ? "RO Fast I/O ON (Default, lockless extent pread)"
-                    : "RO Fast I/O OFF (--no-ro-fast-io, Standard ext2fs_file_read)");
+               mode ? "--ro-fast (Default, lockless extent pread)"
+                    : "--ro-std (Standard ext2fs_file_read)");
         failed |= run_vfs_bench("1T Seq  64KB /model.gguf (512MB)", ctx, st_model.ino, st_model.size, 64U * 1024U, 8192, 1, 0);
         failed |= run_vfs_bench("1T Seq   1MB /model.gguf (1024MB)", ctx, st_model.ino, st_model.size, 1024U * 1024U, 1024, 1, 0);
         failed |= run_vfs_bench("1T Seq   4KB /model.gguf (128MB)", ctx, st_model.ino, st_model.size, 4096U, 32768, 1, 0);

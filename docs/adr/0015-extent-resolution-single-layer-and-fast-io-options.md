@@ -4,6 +4,9 @@
 - **日付**: 2026-12-01
 - **関連文書**: [ADR-0012](0012-lockless-direct-extent-io-ro-overlay-default.md)（本 ADR は **Amends**）, [`--direct-io` / `--rw-fast-io` 実装統合検討](../reports/direct-io-rw-fast-io-integration-study.md), [詳細設計書 §6.1](../design/detailed-design.md#61-srcextentextent_maph--c), [利用ガイド §3.2](../guides/usage.md)
 
+> [!NOTE]
+> **v0.13.0 での CLI フラグ整理について**: 本 ADR の案 E で採用した `--ro` / `--rw` / `--overlay` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io` は、`v0.13.0` において組み合わせ誤解を完全排除するため **排他 6 択（`--ro-fast` [既定] / `--ro-std` / `--rw-std` / `--rw-fast` / `--overlay-fast` / `--overlay-std`）** へ置き換えられ、旧フラグはすべて削除されました（指定時は `-EINVAL` で移行案内を返して拒否）。エクステント配置解決の単一レイヤー化および RO Lower 限定の物理セクタバイパス境界はそのまま維持されています。
+
 ## 1. 背景と課題 (Context)
 
 RO / `--overlay` 既定の Direct Extent I/O（[ADR-0012](0012-lockless-direct-extent-io-ro-overlay-default.md)）と、`v0.10.1` で分離した実験的オプトイン `--rw --rw-fast-io` は、**同一の「連続 run 一括読み＋hole / UNINIT ゼロ埋め」最適化を 2 系統で別実装**していた。

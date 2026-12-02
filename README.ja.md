@@ -40,8 +40,8 @@ Windows 11 / 10 向けの **`libext2fs` (`e2fsprogs`) + `WinFsp`** ベース高�
 
 - **本家 `e2fsprogs` (`libext2fs` `1.47.4`) 採用**: 64bit ブロック番号、ext4 エクステント (`EXT4_EXTENTS_FL`)、256B+ iノード（ナノ秒タイムスタンプ・`crtime`）、`metadata_csum` (CRC32C)、HTree ディレクトリ、および WinFsp Reparse Point シンボリックリンク（`IO_REPARSE_TAG_SYMLINK`）に対応。
 - **2-Tier 高速・安全 WinFsp パイプライン**: Read-Only 時は既定 `FileInfoTimeout = INFINITE` で Windows NT Cache Manager (`CcCopyRead` / `Mm`) と協調し、`PassQueryDirectoryFileName = 1`・`FspGetDirInfoByName`・早期 `Marker` スキップ・統合 Open/Write Stat でメタデータ経路も高速化。
-- **RO Fast I/O エンジン（RO / Overlay 時既定有効、`--no-ro-fast-io` で無効化可）**: オープンハンドル `cached_extents`・16 シャード `extent_cache`・`O(log N)` 二分探索（配置解決層は `--rw-fast-io` 読み取りとも共有）・ロックレス物理セクタ直読 (`win32_io_pread_direct`) を実行（`--rw` 時は自動無効）。
-- **非破壊 NTFS Overlay マウント (`--overlay`)**: Lower ext4 を厳密 Read-Only に保ったまま NTFS フォルダへ Copy-up・新規作成・Whiteout 削除（`.wh.*`）を逃がし、O(1) ハッシュマップ、v2 `.wh.__ext4_lower_id` 検証、`--case-sensitive`（`FileCaseSensitiveInfo`）、POSIX 所有者／パーミッション設定（`--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode`）、および `overlay <status|diff|validate|export|reset>` 管理ツールに対応。
+- **RO Fast I/O エンジン（`--ro-fast` 既定 / `--overlay-fast`。標準経路は `--ro-std` / `--overlay-std`）**: オープンハンドル `cached_extents`・16 シャード `extent_cache`・`O(log N)` 二分探索（配置解決層は `--rw-fast` 読み取りとも共有）・ロックレス物理セクタ直読 (`win32_io_pread_direct`) を実行（RW モード `--rw-std` / `--rw-fast` では未使用）。
+- **非破壊 NTFS Overlay マウント (`--overlay-fast` / `--overlay-std`)**: Lower ext4 を厳密 Read-Only に保ったまま NTFS フォルダへ Copy-up・新規作成・Whiteout 削除（`.wh.*`）を逃がし、O(1) ハッシュマップ、v2 `.wh.__ext4_lower_id` 検証、`--case-sensitive`（`FileCaseSensitiveInfo`）、POSIX 所有者／パーミッション設定（`--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode`）、および `overlay <status|diff|validate|export|reset>` 管理ツールに対応。
 - **Windows ネイティブ非同期 I/O・診断・多層セーフティ**: `FILE_FLAG_OVERLAPPED`＋FLS イベント再利用で `FileObject->Lock` 直列化を解消し、4KB RMW、GPT/MBR/EBR 境界ガード、Dirty Journal／未対応機能（`encrypt`/`verity`/外部ジャーナル）検出時の RW 抑止（`--ro-fallback`）、Windows 予約名 (`CON`/`NUL` 等) ガード、非破壊 `fsck-lite`・`doctor` 診断、安全な `unmount` ターゲット検証を搭載。
 - **Perfetto トレース (`--trace`) & Zero-Patch `e2fsprogs`**: 無効時ゼロオーバーヘッドで [Perfetto UI](https://ui.perfetto.dev/) 形式を出力でき、MSVC 互換シムは `compat/` へ分離。
 
@@ -79,17 +79,17 @@ zeroext4.exe inspect test.img
 zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L:
 
 # 非破壊 Overlay マウント（Lower ext4 は RO 保護・変更だけ NTFS フォルダへ保存）
-zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --overlay D:\ext4_upper
+zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --overlay-fast D:\ext4_upper
 
-# Direct Read-Write マウント（既定 e2fsprogs 準拠、高速バッチは --rw-fast-io を併用）と安全なアンマウント
-zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --rw
+# Direct Read-Write マウント（--rw-std = 既定 e2fsprogs 準拠、--rw-fast = 実験的バッチ I/O）と安全なアンマウント
+zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 2 --mountpoint L: --rw-std
 zeroext4.exe unmount L:
 ```
 
 GUI 詳細・オフライン操作（`mkfs` / `ls` / `cat` / `write`）・全 CLI オプションは [利用ガイド](docs/guides/usage.md) を参照してください。
 
 > [!WARNING]
-> **`--rw` モード利用時のデータ破壊リスク**: 直接 Read-Write (`--rw`) は JBD2 トランザクションジャーナリングによるクラッシュ耐性を持たず、`libext2fs` 経由で ext4 のメタデータおよびデータブロックを直接書き換えます。書込中の強制終了・電源断・クラッシュや予期しない不具合により ext4 ファイルシステムが破損するリスクがあるため、重要なデータは事前にバックアップするか、下位 ext4 を厳密 Read-Only に保つ `--overlay` モードを優先して利用してください。
+> **`--rw-std` / `--rw-fast` モード利用時のデータ破壊リスク**: 直接 Read-Write (`--rw-std` / `--rw-fast`) は JBD2 トランザクションジャーナリングによるクラッシュ耐性を持たず、`libext2fs` 経由で ext4 のメタデータおよびデータブロックを直接書き換えます。書込中の強制終了・電源断・クラッシュや予期しない不具合により ext4 ファイルシステムが破損するリスクがあるため、重要なデータは事前にバックアップするか、下位 ext4 を厳密 Read-Only に保つ `--overlay-fast` / `--overlay-std` を優先して利用してください。
 
 ## ドキュメント
 

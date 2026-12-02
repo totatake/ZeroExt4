@@ -12,14 +12,14 @@
 `v0.10.0` ではバッチ連続エクステント読込を一時的に標準経路へ組み込んでいたため、`v0.10.0` 当時の計測では標準経路側にもその効果が含まれていた。`v0.10.1` 以降では安全性と責務分離のため、バッチ連続エクステント読込／書込を **`--rw --rw-fast-io` オプトイン専用** へ分離し、RO 標準経路および既定 `--rw` は上流 `e2fsprogs` (`ext2fs_file_read`/`write`) 準拠へ戻している。本書では誤認を防ぐため、最新コードで全項目を再計測のうえ以下の 4 モードを厳密に区別して表記する。
 
 > [!NOTE]
-> [`ADR-0015`](../adr/0015-extent-resolution-single-layer-and-fast-io-options.md) により、RO 既定の Direct Extent I/O は **`--ro-fast-io` / `--no-ro-fast-io`**（「RO Fast I/O」）へ改称され、旧 `--direct-io` / `--no-direct-io` は `v0.12.0` で削除された（指定時は `-EINVAL` で拒否）。本書の各表はすべて `ADR-0015` 統合および範囲限定・スタック優先抽出 (`ext4_extent_extract_range()`) 適用後の `2026-12-01` 再計測値である。
+> [`ADR-0015`](../adr/0015-extent-resolution-single-layer-and-fast-io-options.md) により、RO 既定の Direct Extent I/O は「RO Fast I/O」へ改称され、`v0.13.0` で CLI マウントモードは排他 6 択（**`--ro-fast`** [既定] / **`--ro-std`** / **`--rw-std`** / **`--rw-fast`** / **`--overlay-fast`** / **`--overlay-std`**）へ統一された（旧フラグはすべて `-EINVAL` で拒否）。本書の各表はすべて `ADR-0015` 統合および範囲限定・スタック優先抽出 (`ext4_extent_extract_range()`) 適用後の `2026-12-01`（`v0.12.0`）再計測値である（内部 I/O エンジンは `v0.13.0` と同一）。
 
-| 表記 / CLI フラグ | モード | 内部 I/O 経路 | `--rw-fast-io` | WinFsp `FileInfoTimeout` 既定 |
+| 表記 / CLI フラグ | モード | 内部 I/O 経路 | バッチ最適化 | WinFsp `FileInfoTimeout` 既定 |
 | :--- | :--- | :--- | :---: | :--- |
-| **`RO 既定 (RO Fast I/O ON)`** | Read-Only / `--overlay` 既定 | ロックレス `cached_extents` + `win32_io_pread_direct` | **不使用**（指定不可 `-EINVAL`） | `INFINITE` (`CcCopyRead` 有効) |
-| **`RO --no-ro-fast-io` (`Std`)** | Read-Only 標準フォールバック | 上流 `libext2fs` (`ext2fs_file_read` 4 KB 単位) | **不使用** | `INFINITE` (`CcCopyRead` 有効) |
-| **`--rw 既定` (`e2fsprogs`)** | Read-Write 既定 | 上流 `libext2fs` (`ext2fs_file_read`/`write` ステートレス) | **不使用** | `1000 ms` |
-| **`--rw --rw-fast-io`** | Read-Write 実験的高速化 | `ext4_extent_extract_range`（スタック `inline_runs[8]`）＋ `fs_lock` 外並列読込＋バッチ連続エクステント書込 | **使用**（オプトイン） | `1000 ms` |
+| **`RO 既定 (--ro-fast)`** | Read-Only / `--overlay-fast` 既定 | ロックレス `cached_extents` + `win32_io_pread_direct` | RO Fast I/O | `INFINITE` (`CcCopyRead` 有効) |
+| **`RO --ro-std` (`Std`)** | Read-Only 標準フォールバック | 上流 `libext2fs` (`ext2fs_file_read` 4 KB 単位) | 不使用 | `INFINITE` (`CcCopyRead` 有効) |
+| **`--rw-std` (`e2fsprogs`)** | Read-Write 既定 | 上流 `libext2fs` (`ext2fs_file_read`/`write` ステートレス) | 不使用 | `1000 ms` |
+| **`--rw-fast`** | Read-Write 実験的高速化 | `ext4_extent_extract_range`（スタック `inline_runs[8]`）＋ `fs_lock` 外並列読込＋バッチ連続エクステント書込 | **使用**（オプトイン） | `1000 ms` |
 
 ---
 
@@ -32,7 +32,7 @@
 | ビルド構成 | CMake (`Ninja`) + MSVC 19.44 / `Release` ビルド (`scripts/build_and_test.ps1`) |
 | ユーザー空間ブロックキャッシュ | `--cache-blocks 2048`（4 KB ブロック × 2048 = 8 MB LRU キャッシュ、デフォルト設定） |
 | バッキングストレージ | Windows ローカルファイル上の ext4 イメージファイル（`.img`） |
-| WinFsp マウントパス | `W:`（`zeroext4.exe mount --source <img_path> --mountpoint W: [--no-ro-fast-io \| --rw \| --rw --rw-fast-io]`） |
+| WinFsp マウントパス | `W:`（`zeroext4.exe mount --source <img_path> --mountpoint W: [--ro-fast \| --ro-std \| --rw-std \| --rw-fast]`） |
 
 ### 1.2 テストデータセット
 

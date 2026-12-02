@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-02
+
+### Changed
+- Unified `zeroext4 mount` mode and I/O selection into 6 mutually exclusive options (`src/cli/main.c`):
+  - `--ro-fast` (default when omitted), `--ro-std`
+  - `--rw-std`, `--rw-fast`
+  - `--overlay-fast <ntfs_upper_dir>`, `--overlay-std <ntfs_upper_dir>`
+- Updated GUI CLI argument generation (`gui/ZeroExt4.Gui/Services/ZeroExt4ArgBuilder.cs`) and UI strings (`Strings.en.xaml` / `Strings.ja.xaml`) to emit and reference the 6-option scheme (`--ro-fast` / `--ro-std`, `--rw-std` / `--rw-fast`, `--overlay-fast` / `--overlay-std`).
+- Updated CTest `cli_options` (`tests/test_cli_options.c`), `ZeroExt4.Gui.Tests` (`gui/ZeroExt4.Gui.Tests/Program.cs`), `tests/bench_direct_io.c`, and PowerShell test/benchmark scripts (`scripts/bench_compare_ssd.ps1`, `scripts/run_winfsp_tests.ps1`, `scripts/verify_e2fsck_wsl.ps1`).
+
+### Removed
+- Completely removed the legacy `mount` flags `--ro`, `--rw`, `--overlay`, `--ro-fast-io`, `--no-ro-fast-io`, and `--rw-fast-io` (in addition to `--direct-io` / `--no-direct-io` removed in `v0.12.0`). Specifying any removed flag fails at argument parsing (`stage: "args"`, `-EINVAL`) with a migration error message (`doctor --overlay` and the `zeroext4 overlay` subcommand remain unchanged).
+
 ## [0.12.0] - 2026-12-01
 
 ### Added

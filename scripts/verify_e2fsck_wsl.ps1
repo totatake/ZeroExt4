@@ -737,8 +737,8 @@ function Invoke-LinuxImageModifications {
 }
 
 $modes = @(
-    @{ Name = "rw-default"; ExtraArgs = @("--rw") },
-    @{ Name = "rw-fast-io"; ExtraArgs = @("--rw", "--rw-fast-io") }
+    @{ Name = "rw-default"; ExtraArgs = @("--rw-std") },
+    @{ Name = "rw-fast-io"; ExtraArgs = @("--rw-fast") }
 )
 
 foreach ($mode in $modes) {

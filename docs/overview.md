@@ -13,7 +13,7 @@ Windows から Linux (ext4) 上の巨大なデータ（例：AI モデル、学�
 
 | 方式 / ツール | ドライブ直接マウント | Warm 読取性能<br><sub>(Seq 1MB / Rnd 4KB)</sub> | Cold 実 SSD 直読<br><sub>(Seq 1MB)</sub> | 現代 ext4 対応<br><sub>(`metadata_csum` / 64bit)</sub> | BSOD リスク / 署名要件 | 非破壊書込<br><sub>(`Overlay`)</sub> |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`ZeroExt4`（本ツール）** | **◎ 標準ドライブ (`L:`)** | **`10,795` / `1,020 MB/s`**<br><sub>(`Native NTFS` の `1.05x〜1.10x`)</sub> | **`1,514 MB/s`**<br><sub>(`WSL2 9P` の `9.66x`)</sub> | **◎ 本家 `e2fsprogs` (`libext2fs`)** | **ゼロ**（ユーザー空間 / WinFsp） | **◎ (`--overlay`)** |
+| **`ZeroExt4`（本ツール）** | **◎ 標準ドライブ (`L:`)** | **`10,795` / `1,020 MB/s`**<br><sub>(`Native NTFS` の `1.05x〜1.10x`)</sub> | **`1,514 MB/s`**<br><sub>(`WSL2 9P` の `9.66x`)</sub> | **◎ 本家 `e2fsprogs` (`libext2fs`)** | **ゼロ**（ユーザー空間 / WinFsp） | **◎ (`--overlay-fast`)** |
 | **WSL2 (`wsl --mount` + 9P)** | △ (`\\wsl.localhost\...`) | `205` / `16.3 MB/s`<br><sub>(`ZeroExt4` 比 `1/53〜1/72`)</sub> | `157 MB/s` | ◎（Linux カーネル） | 低（VM 常駐・メモリ占有大） | × |
 | **旧来の非公式カーネル FSD**<br><sub>(`Ext2Fsd` 等)</sub> | ◎ | 高速（カーネル空間） | 高速 | △〜×（最新 ext4 機能非対応の系統が多い） | **高**（カーネル不具合即 BSOD / 署名問題） | × |
 | **商用ドライバ**<br><sub>(`Paragon Linux File Systems` 等)</sub> | ◎ | 高速（カーネル空間） | 高速 | ◎（有償・プロプライエタリ） | 中（サードパーティ `.sys` 常駐） | × |
@@ -97,7 +97,7 @@ sequenceDiagram
 1. **Hot / Warm バイパス（[winfsp_driver.c](../src/driver/winfsp_driver.c#L880-L885)）**:
    Read-Only マウント時に WinFsp の `FileInfoTimeout` 既定値を `(UINT32)-1` (`INFINITE`) に設定し、Windows NT カーネルの Cache Manager (`CcCopyRead`) / Memory Manager (`Mm`) と完全に協調させます。これにより 2 回目以降の読取では `FspRead` コールバック呼び出し自体が **99.3% 削減**（64 MB 計測時 `17,736` → `131` 回）され、`ZeroExt4` は **`10,794.5 MB/s`**（`Native NTFS` `9,795.7 MB/s` の `1.10x`、`4KB Rnd` も `1,019.8 MB/s` で `1.05x`）を達成します。
 2. **Cold / Unbuffered バイパス（[extent_map.c](../src/extent/extent_map.c), [op_read.c](../src/vfs/op_read.c)）**:
-   RO / `--overlay` 時の初回アクセス（RO Fast I/O）では、上流 `ext2fs_file_read` の **4 KB ブロック単位分割・`fs_lock` 直列化・ブロックキャッシュ経由** をバイパスし、連続する ext4 エクステント範囲を `win32_io_pread_direct` により最大 1 MB（あるいは 64 MiB）単位の単一物理 `ReadFile` として一括直読します（配置解決も `ext4_file_handle_t` に保持したエクステント配列のロックレス `O(log N)` 二分探索で極小化）。これにより同一 SSD の実物理ディスク直読でも **`1,513.6 MB/s`**（`--no-ro-fast-io` `78.6 MB/s` の **19.3 倍**、`WSL2 9P` の **9.66 倍**、WSL2 Linux Kernel 直接読込 `1,509.7 MB/s` と同等）に達します（`v0.10.1` 以降、既定の `--rw` / `--no-ro-fast-io` は安全性のため上流 `e2fsprogs` 準拠を維持し、`--rw --rw-fast-io` オプトイン時に `ext4_extent_extract_range()` によるスタック優先配置解決を共用したバッチ連続エクステント I/O を有効化します）。
+   `--ro-fast` / `--overlay-fast` 時の初回アクセス（RO Fast I/O）では、上流 `ext2fs_file_read` の **4 KB ブロック単位分割・`fs_lock` 直列化・ブロックキャッシュ経由** をバイパスし、連続する ext4 エクステント範囲を `win32_io_pread_direct` により最大 1 MB（あるいは 64 MiB）単位の単一物理 `ReadFile` として一括直読します（配置解決も `ext4_file_handle_t` に保持したエクステント配列のロックレス `O(log N)` 二分探索で極小化）。これにより同一 SSD の実物理ディスク直読でも **`1,513.6 MB/s`**（`--ro-std` `78.6 MB/s` の **19.3 倍**、`WSL2 9P` の **9.66 倍**、WSL2 Linux Kernel 直接読込 `1,509.7 MB/s` と同等）に達します（`v0.10.1` 以降、既定の `--rw-std` / `--ro-std` は安全性のため上流 `e2fsprogs` 準拠を維持し、`--rw-fast` 指定時に `ext4_extent_extract_range()` によるスタック優先配置解決を共用したバッチ連続エクステント I/O を有効化します）。
 
 ---
 
@@ -143,14 +143,14 @@ Linux デュアルブート環境や組込みイメージを Windows から扱�
 - **背景と課題**: Linux 側（PyTorch 学習・vLLM・Ollama・Hugging Face キャッシュ）でダウンロード・生成した 10 GB〜100 GB 超のモデルを Windows 側（LM Studio / `llama.cpp` / KoboldCpp / ComfyUI）でも使いたい場合、従来は「大容量 SSD にモデルを 2 重コピーする」か「WSL2 `\\wsl.localhost` 経由で `205 MB/s` の低速ロードに耐える」しかありませんでした。
 - **ZeroExt4 での解決**:
   - コピー不要（SSD 容量節約）のまま、初回ロード **1.51 GB/s**、モデル再読込・コンテキスト再ロード時は **10.8 GB/s**（Native NTFS 同等以上）で `mmap` ページインが可能。
-  - Windows 側のツール（例：ComfyUI やインデックス作成ツール）がモデルと同じフォルダへ設定・ログ・サムネイルを書き込もうとしても、**`--overlay` モード**を使えば Linux 側の ext4 パーティションには一切触れず Windows NTFS 側だけに差分を逃がせます。
+  - Windows 側のツール（例：ComfyUI やインデックス作成ツール）がモデルと同じフォルダへ設定・ログ・サムネイルを書き込もうとしても、**`--overlay-fast` モード**を使えば Linux 側の ext4 パーティションには一切触れず Windows NTFS 側だけに差分を逃がせます。
 - **推奨コマンド例**:
   ```powershell
   # モデル共有 (Read-Only + RO Fast I/O + NT Cache、最も安全・高速)
   zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 3 --mountpoint L:
 
   # ComfyUI 等でモデルディレクトリ配下へログやキャッシュ書込も必要な場合 (非破壊 Overlay)
-  zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 3 --mountpoint L: --overlay D:\ai_overlay_upper
+  zeroext4.exe mount --source \\.\PhysicalDrive2 --partition 3 --mountpoint L: --overlay-fast D:\ai_overlay_upper
   ```
 - **注意点**: Linux の休止状態（Hibernate）や高速スタートアップ状態ではなく、Linux を完全にシャットダウンしたパーティションを対象にしてください。
 
@@ -196,7 +196,7 @@ Linux デュアルブート環境や組込みイメージを Windows から扱�
   zeroext4.exe cat .\rootfs.img /etc/fstab
 
   # 非破壊テストマウント (.img はそのまま、変更差分だけ .\test_diff へ)
-  zeroext4.exe mount --source .\rootfs.img --partition 2 --mountpoint L: --overlay .\test_diff
+  zeroext4.exe mount --source .\rootfs.img --partition 2 --mountpoint L: --overlay-fast .\test_diff
   ```
 
 ---
