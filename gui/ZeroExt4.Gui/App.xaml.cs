@@ -123,9 +123,15 @@ namespace ZeroExt4.Gui
                     VolumeLabel = "SELFTEST",
                     ModeDisplay = "RO",
                     IsReadOnly = true,
+                    ReadBytes = 50UL * 1024UL * 1024UL,
+                    WriteBytes = 12UL * 1024UL * 1024UL,
                 };
+                mockMount.RecordRateSample(50.0 * 1024.0 * 1024.0, 12.0 * 1024.0 * 1024.0);
+                mockMount.RecordRateSample(64.0 * 1024.0 * 1024.0, 4.0 * 1024.0 * 1024.0);
                 vm.ActiveMounts.Add(mockMount);
+                vm.SelectedTabIndex = 1;
                 win.UpdateLayout();
+                vm.SelectedTabIndex = 0;
                 vm.ActiveMounts.Remove(mockMount);
                 win.UpdateLayout();
 

@@ -162,6 +162,8 @@
     <sys:String x:Key="Str_StatReadRate">読取速度</sys:String>
     <sys:String x:Key="Str_StatTotalRead">累計読取</sys:String>
     <sys:String x:Key="Str_StatWriteRate">書込速度</sys:String>
+    <sys:String x:Key="Str_StatTotalWrite">累計書込</sys:String>
+    <sys:String x:Key="Str_StatPeakPrefix">最大: </sys:String>
     <sys:String x:Key="Str_StatStatusPid">状態 / PID</sys:String>
     <sys:String x:Key="Str_MountStatusActive">マウント中</sys:String>
     <sys:String x:Key="Str_MountStatusFallbackRo">RO フォールバック中</sys:String>

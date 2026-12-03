@@ -231,8 +231,7 @@ namespace ZeroExt4.Gui.Services
                                 targetInfo.WriteBytes = wBytes;
                                 targetInfo.ReadOps = rOps;
                                 targetInfo.WriteOps = wOps;
-                                targetInfo.ReadBytesPerSec = rRate;
-                                targetInfo.WriteBytesPerSec = wRate;
+                                targetInfo.RecordRateSample(rRate, wRate);
                             });
                         }
                         else if (string.Equals(ev.Event, "unmounting", StringComparison.Ordinal) && session != null)

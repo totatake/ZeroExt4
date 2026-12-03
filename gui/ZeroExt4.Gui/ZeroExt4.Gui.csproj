@@ -6,6 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>ZeroExt4Gui</AssemblyName>
     <RootNamespace>ZeroExt4.Gui</RootNamespace>
+    <ApplicationIcon>Assets\zeroext4.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -13,4 +14,8 @@
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\zeroext4.ico" />
+    <EmbeddedResource Include="Assets\zeroext4.ico" LogicalName="ZeroExt4.Gui.Assets.zeroext4.ico" />
+  </ItemGroup>
 </Project>

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using ZeroExt4.Gui.Services;
@@ -58,12 +59,17 @@ namespace ZeroExt4.Gui.Models
 
     public sealed class ActiveMountInfo : INotifyPropertyChanged
     {
+        public const int HistoryCapacity = 60;
+
+        private readonly List<double> _readRateHistory = new List<double>(HistoryCapacity);
+        private readonly List<double> _writeRateHistory = new List<double>(HistoryCapacity);
         private ulong _readBytes;
         private ulong _writeBytes;
         private long _readOps;
         private long _writeOps;
         private double _readBytesPerSec;
         private double _writeBytesPerSec;
+        private int _historyVersion;
         private bool _isUnmounting;
         private string _statusText = LocalizationService.Get("Str_MountStatusActive");
 
@@ -204,6 +210,114 @@ namespace ZeroExt4.Gui.Models
         public string ReadRateFormatted => ByteFormatter.FormatRate(ReadBytesPerSec);
         public string WriteRateFormatted => ByteFormatter.FormatRate(WriteBytesPerSec);
         public string DirectIoBadge => DirectIoEnabled ? "RO Fast I/O: ON" : "RO Fast I/O: OFF";
+
+        public IReadOnlyList<double> ReadRateHistory => _readRateHistory;
+        public IReadOnlyList<double> WriteRateHistory => _writeRateHistory;
+
+        public int HistoryVersion
+        {
+            get => _historyVersion;
+            private set
+            {
+                if (_historyVersion != value)
+                {
+                    _historyVersion = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public double ReadRatePeakBytesPerSec => ComputeNiceScaleMax(_readRateHistory);
+        public double WriteRatePeakBytesPerSec => ComputeNiceScaleMax(_writeRateHistory);
+        public string ReadRatePeakFormatted => ByteFormatter.FormatRate(ReadRatePeakBytesPerSec);
+        public string WriteRatePeakFormatted => ByteFormatter.FormatRate(WriteRatePeakBytesPerSec);
+
+        public void RecordRateSample(double readBytesPerSec, double writeBytesPerSec)
+        {
+            double cleanRead = SanitizeRate(readBytesPerSec);
+            double cleanWrite = SanitizeRate(writeBytesPerSec);
+
+            AppendSample(_readRateHistory, cleanRead);
+            AppendSample(_writeRateHistory, cleanWrite);
+
+            ReadBytesPerSec = cleanRead;
+            WriteBytesPerSec = cleanWrite;
+
+            HistoryVersion++;
+            OnPropertyChanged(nameof(ReadRatePeakBytesPerSec));
+            OnPropertyChanged(nameof(ReadRatePeakFormatted));
+            OnPropertyChanged(nameof(WriteRatePeakBytesPerSec));
+            OnPropertyChanged(nameof(WriteRatePeakFormatted));
+        }
+
+        public static double ComputeNiceScaleMax(IReadOnlyList<double> samples)
+        {
+            const double MinScale = 64.0 * 1024.0;
+            double maxVal = 0.0;
+            if (samples != null)
+            {
+                for (int i = 0; i < samples.Count; i++)
+                {
+                    double v = samples[i];
+                    if (!double.IsNaN(v) && !double.IsInfinity(v) && v > maxVal)
+                    {
+                        maxVal = v;
+                    }
+                }
+            }
+            if (maxVal <= MinScale)
+            {
+                return MinScale;
+            }
+
+            double[] niceSteps =
+            {
+                128.0 * 1024.0,
+                256.0 * 1024.0,
+                512.0 * 1024.0,
+                1.0 * 1024.0 * 1024.0,
+                2.0 * 1024.0 * 1024.0,
+                5.0 * 1024.0 * 1024.0,
+                10.0 * 1024.0 * 1024.0,
+                25.0 * 1024.0 * 1024.0,
+                50.0 * 1024.0 * 1024.0,
+                100.0 * 1024.0 * 1024.0,
+                250.0 * 1024.0 * 1024.0,
+                500.0 * 1024.0 * 1024.0,
+                1024.0 * 1024.0 * 1024.0,
+                2.0 * 1024.0 * 1024.0 * 1024.0,
+                5.0 * 1024.0 * 1024.0 * 1024.0,
+                10.0 * 1024.0 * 1024.0 * 1024.0,
+            };
+
+            double padded = maxVal * 1.1;
+            foreach (double step in niceSteps)
+            {
+                if (padded <= step)
+                {
+                    return step;
+                }
+            }
+            return maxVal * 1.15;
+        }
+
+        private static double SanitizeRate(double rate)
+        {
+            if (double.IsNaN(rate) || double.IsInfinity(rate) || rate < 0.0)
+            {
+                return 0.0;
+            }
+            return rate;
+        }
+
+        private static void AppendSample(List<double> list, double value)
+        {
+            list.Add(value);
+            if (list.Count > HistoryCapacity)
+            {
+                list.RemoveAt(0);
+            }
+        }
 
         public event PropertyChangedEventHandler? PropertyChanged;
 

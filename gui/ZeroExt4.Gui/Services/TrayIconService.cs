@@ -136,6 +136,20 @@ namespace ZeroExt4.Gui.Services
 
         private static Icon CreateBrandIcon()
         {
+            using System.IO.Stream? icoStream = typeof(TrayIconService).Assembly
+                .GetManifestResourceStream("ZeroExt4.Gui.Assets.zeroext4.ico");
+            if (icoStream != null)
+            {
+                try
+                {
+                    return new Icon(icoStream, 32, 32);
+                }
+                catch
+                {
+                    // Fall through to procedural fallback icon if resource decoding fails.
+                }
+            }
+
             using var bmp = new Bitmap(32, 32);
             using (Graphics g = Graphics.FromImage(bmp))
             {

@@ -1001,6 +1001,7 @@ namespace ZeroExt4.Gui.ViewModels
         public bool CanMount => string.IsNullOrEmpty(MountValidationMessage);
 
         public int ActiveMountCount => ActiveMounts.Count;
+        public bool ShowUnmountAllButton => ActiveMounts.Count > 1;
         public string ActiveMountCountText => LocalizationService.Format("Str_StatusBarActiveMountsFmt", ActiveMounts.Count);
         public string ActiveMountsTabHeader => ActiveMounts.Count > 0
             ? LocalizationService.Format("Str_TabActiveMountsCountFmt", ActiveMounts.Count)
@@ -1697,6 +1698,7 @@ namespace ZeroExt4.Gui.ViewModels
             SyncActiveMountsToPartitions();
             RefreshAvailableDriveLetters();
             OnPropertyChanged(nameof(ActiveMountCount));
+            OnPropertyChanged(nameof(ShowUnmountAllButton));
             OnPropertyChanged(nameof(ActiveMountCountText));
             OnPropertyChanged(nameof(ActiveMountsTabHeader));
             UnmountAllCommand.RaiseCanExecuteChanged();

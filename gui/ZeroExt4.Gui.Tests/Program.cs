@@ -33,6 +33,7 @@ namespace ZeroExt4.Gui.Tests
             Run("MountErrorTranslator", Test_MountErrorTranslator);
             Run("SettingsService_RoundTrip", Test_SettingsService_RoundTrip);
             Run("MainViewModel_ValidationAndPreview", Test_MainViewModel_ValidationAndPreview);
+            Run("ActiveMountTelemetry_DeduplicationAndIcon", Test_ActiveMountTelemetry_DeduplicationAndIcon);
             Run("TrayIconService_MountUnmountMenuRebuild", Test_TrayIconService_MountUnmountMenuRebuild);
             await RunAsync("LiveCoreCli_InspectAndBrowseIntegration", Test_LiveCoreCli_InspectAndBrowseIntegrationAsync);
             await RunAsync("Phase3_FsckLiteArgsAndLiveIntegration", Test_Phase3_FsckLiteArgsAndLiveIntegrationAsync);
@@ -758,6 +759,75 @@ namespace ZeroExt4.Gui.Tests
             {
                 try { if (File.Exists(tmpSettings)) File.Delete(tmpSettings); } catch { }
             }
+        }
+
+        private static void Test_ActiveMountTelemetry_DeduplicationAndIcon()
+        {
+            // 1. ActiveMountInfo telemetry history, capacity trim, peak scale, and total write formatting
+            var info = new ActiveMountInfo
+            {
+                Id = "t1",
+                SourcePath = @"C:\test.img",
+                PartitionNumber = 1,
+                MountPoint = "M:",
+                WriteBytes = 4096UL,
+            };
+            AssertEqual("4.00 KB", info.WriteBytesFormatted, "WriteBytesFormatted checks ByteFormatter");
+
+            for (int i = 0; i < ActiveMountInfo.HistoryCapacity + 10; i++)
+            {
+                info.RecordRateSample((i + 1) * 1024.0 * 1024.0, (i % 5) * 512.0 * 1024.0);
+            }
+            AssertEqual(ActiveMountInfo.HistoryCapacity, info.ReadRateHistory.Count, "Read history capped at 60");
+            AssertEqual(ActiveMountInfo.HistoryCapacity, info.WriteRateHistory.Count, "Write history capped at 60");
+            AssertEqual(ActiveMountInfo.HistoryCapacity + 10, info.HistoryVersion, "HistoryVersion incremented per sample");
+            Assert(Math.Abs(info.ReadRateHistory[0] - (11.0 * 1024.0 * 1024.0)) < 1.0, "Oldest read sample trimmed");
+            Assert(info.ReadRatePeakBytesPerSec >= info.ReadRateHistory[^1], "Peak scale >= latest sample");
+
+            // 2. Button deduplication properties & embedded multi-res icon resource
+            string tmpSettings = Path.Combine(Path.GetTempPath(), $"zeroext4_test_{Guid.NewGuid():N}.json");
+            try
+            {
+                var svc = new SettingsService(tmpSettings);
+                using var vm = new MainViewModel(svc, null, Path.Combine(Path.GetTempPath(), "missing_core.exe"), act => act());
+
+                var disk = new DiskInfo
+                {
+                    DevicePath = @"C:\test.img",
+                    DriveIndex = -1,
+                    Partitions = new List<PartitionInfo>
+                    {
+                        new PartitionInfo { PartitionNumber = 1, FsKind = "ext4" },
+                        new PartitionInfo { PartitionNumber = 2, FsKind = "ext4" },
+                    },
+                };
+                var group = new DiskGroupItem(disk);
+                group.ApplyFilter(true);
+                vm.DiskGroups.Add(group);
+                vm.SelectedPartition = group.AllPartitions[0];
+
+                Assert(!vm.ShowUnmountAllButton, "0 active mounts hides Unmount All");
+
+                vm.ActiveMounts.Add(info);
+                Assert(!vm.ShowUnmountAllButton, "1 active mount hides redundant Unmount All");
+
+                vm.ActiveMounts.Add(new ActiveMountInfo
+                {
+                    Id = "t2",
+                    SourcePath = @"C:\test.img",
+                    PartitionNumber = 2,
+                    MountPoint = "N:",
+                });
+                Assert(vm.ShowUnmountAllButton, "2+ active mounts shows Unmount All");
+            }
+            finally
+            {
+                try { if (File.Exists(tmpSettings)) File.Delete(tmpSettings); } catch { }
+            }
+
+            using Stream? iconStream = typeof(TrayIconService).Assembly
+                .GetManifestResourceStream("ZeroExt4.Gui.Assets.zeroext4.ico");
+            Assert(iconStream != null && iconStream.Length > 0, "Embedded zeroext4.ico manifest resource exists");
         }
 
         private static void Test_TrayIconService_MountUnmountMenuRebuild()

@@ -162,6 +162,8 @@
     <sys:String x:Key="Str_StatReadRate">Read Speed</sys:String>
     <sys:String x:Key="Str_StatTotalRead">Total Read</sys:String>
     <sys:String x:Key="Str_StatWriteRate">Write Speed</sys:String>
+    <sys:String x:Key="Str_StatTotalWrite">Total Write</sys:String>
+    <sys:String x:Key="Str_StatPeakPrefix">Peak: </sys:String>
     <sys:String x:Key="Str_StatStatusPid">Status / PID</sys:String>
     <sys:String x:Key="Str_MountStatusActive">Mounted</sys:String>
     <sys:String x:Key="Str_MountStatusFallbackRo">RO Fallback</sys:String>
