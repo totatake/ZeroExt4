@@ -56,4 +56,4 @@ Windows 11 / 10 環境において、別ドライブや仮想イメージファ�
 
 ## 5. 今後の拡張構想
 
-リリース済み機能の詳細は [CHANGELOG.md](../CHANGELOG.md)、今後の開発計画および未実装の機能拡張（Phase 1〜4）は [ロードマップ](roadmap.md) を参照してください。
+リリース済み機能の詳細は [CHANGELOG.md](../CHANGELOG.md)、今後の開発計画および未実装の機能拡張（Phase 3.5／Phase 4〜5）は [ロードマップ](roadmap.md) を参照してください。

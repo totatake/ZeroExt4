@@ -35,13 +35,14 @@
 
 1. **BSOD リスクゼロのユーザー空間実装**: Windows カーネル空間へ独自の ext4 コードを入れず、`WinFsp` + 上流 `e2fsprogs` (`libext2fs`) により安全性を担保する。
 2. **Native NTFS 並みの高速読取**: 2-Tier I/O バイパス（`FileInfoTimeout=INFINITE` による NT Cache Manager 協調＋`O(log N)` Direct Extent I/O＋`FILE_FLAG_OVERLAPPED` 並列非同期 I/O）により、WSL2 9P を大きく上回る性能を実現する。
-3. **非破壊の NTFS Overlay 運用 (`--overlay`)**: Linux 側 ext4 ボリュームを厳密に Read-Only に保ったまま、変更・新規作成・Whiteout 削除だけを Windows NTFS 上の Upperdir へ逃がせる。
+3. **非破壊の NTFS Overlay 運用 (`--overlay-fast` / `--overlay-std`)**: Linux 側 ext4 ボリュームを厳密に Read-Only に保ったまま、変更・新規作成・Whiteout 削除だけを Windows NTFS 上の Upperdir へ逃がせる。
 4. **診断・検証基盤の内蔵**: リアルタイム統計 IPC、Perfetto トレース (`--trace`)、ベンチマーク (`zeroext4_bench.exe`)、ASan / CRT リーク検出 / `/analyze` が既に整備されている。
 
 したがって今後の拡張は、単なる機能追加よりも以下の**設計上の安全境界**を守りながら段階的に進める。
 
 - **Direct Extent I/O（RO Fast I/O）は Lower Read-Only 限定を維持する**:
-  - 現行どおり **Read-Only（既定 ON）** および **Overlay Lower 側（既定 ON）** に限定し、**`--rw` では既定無効・`--rw` と `--ro-fast-io` の併用拒否（`-EINVAL`）** のポリシーを維持する。`libext2fs` の内部 dirty buffer・journal・inode cache が関与する直接書き込みモードでの物理セクタバイパスは、わずかな無効化遅延やキャッシュ不整合が重大なデータ破損・Read-After-Write 不整合に直結するため解禁しない。
+  - 現行どおり **`--ro-fast`（既定）** および **`--overlay-fast` の Lower 側（既定 ON）** に限定し、**`--rw-std` / `--rw-fast` では RO Fast I/O（Direct Extent I/O）を無効**とするポリシーを維持する（`v0.13.0` 以降の 6 択マウントオプション体系、[ADR-0015](adr/0015-extent-resolution-single-layer-and-fast-io-options.md)）。
+  - **拒否は 2 段構え**: CLI 側では 6 択フラグが相互排他（複数指定は `-EINVAL`）で、`--ro` / `--rw` / `--overlay` / `--ro-fast-io` / `--no-ro-fast-io` / `--direct-io` / `--no-direct-io` / `--rw-fast-io` など削除済み旧フラグも移行案内付き `-EINVAL` で拒否するため、「RW モードで RO Fast I/O を要求する組み合わせ」はオプション指定としては成立しない。VFS 側にも `enable_direct_io && !lower_read_only` および `enable_rw_fast_io && lower_read_only` のガード（`-EINVAL`）を防御線として残す。`libext2fs` の内部 dirty buffer・journal・inode cache が関与する直接書き込みモードでの物理セクタバイパスは、わずかな無効化遅延やキャッシュ不整合が重大なデータ破損・Read-After-Write 不整合に直結するため解禁しない。
 - **Windows 上での破壊的 FS 自動修復（`e2fsck -y` 相当）は非目標とする**:
   - ext4 の修復は Linux 本家の `e2fsck` が最も安全かつ正確である。`ZeroExt4` は未再生ジャーナル／エラーフラグ／不整合の確実な検出と非破壊の事前診断（`inspect` / `fsck-lite`）に徹し、危険なボリュームに対する不用意な RW マウントを確実に阻止する。
 
@@ -54,10 +55,14 @@
 | **Phase 1**<br>（短期） | **安全性・診断の強化** | 非空未識別 Upperdir の拒否＆v2 `.wh.__ext4_lower_id` 強化、GUI Dirty/エラー時 RW 抑止、`inspect` 診断拡充・`zeroext4 doctor`（GUI i18n は `v0.5.0`、安全 `unmount` 検証は `v0.6.0`、`--case-sensitive` は `v0.8.0` で完了） | **完了** |
 | **Phase 2**<br>（中期） | **Overlay 運用性・スケーラビリティ・名前空間の強化** | `overlay status/diff/validate/export/reset`、ハッシュ化による inode/path マップ O(1) 高速化、WinFsp Reparse Point 経由の symlink 透過対応、Windows 予約名／大小文字衝突の整理 | **完了** |
 | **Phase 3**<br>（中長期） | **ext4 互換性・読み取り専用診断・RW 標準経路の改善** | `fscrypt` / 外部ジャーナル等の明示検出＆`--ignore-csum-errors`、非破壊診断 `zeroext4 fsck-lite`、多段 extent / sparse / inline / csum 破損境界テスト、既定 `--rw` のステートレス `libext2fs` 経路維持＆`inline_data` 境界修正 | **完了** |
-| **Phase 4**<br>（長期） | **配布パッケージング・エコシステム拡充** | `winget` マニフェスト、`.NET` 自己完結／AOT 配布評価、停止済み WSL2 `ext4.vhdx` 連携・稼働中衝突プリチェック | **低〜中** |
-| **Phase 5A**<br>（最優先） | **RW 整合性・検証自動化の強化** | `--rw` の JBD2 ジャーナル方針 ADR 化、`--rw-fast-io` 昇格基準定義、WSL2 / `winfsp-tests` の Nightly CI ジョブ化 | **高** |
-| **Phase 5B**<br>（中期） | **POSIX 互換境界の明確化** | ハードリンク・`xattr` / EA・`PersistentAcls` について `docs/requirements.md` 非目標明記または `ADR-0016` 以降で境界定義（`ADR-0015` は fast-io 統合に充当済み） | **中** |
-| **Phase 5C**<br>（中期） | **WinFsp 拡張コールバック・変更通知** | `ReadDirectoryChangeNotification` (dirnotify) 検討、バイトレンジロック (`LockArea`/`UnlockArea`)・`GetStreamInfo` 等未実装コールバックの要否整理 | **中** |
+| **Phase 3.5**<br>（次版 `v0.13.1`） | **正確性・安全性の是正（[詳細 §9](#9-phase-35正確性安全性の是正v0131最優先)）** | 空き容量（Linux `df` 整合 & Overlay 一貫性）、`ro_compat`/`incompat` 機能ガード強化、`zeroext4 version`／版数一元化、文書・テスト整合、`/analyze` 警告整理 | **最優先** |
+| **Phase 4**<br>（長期） | **配布パッケージング・エコシステム拡充** | `winget` マニフェスト、`.NET` 自己完結／AOT 配布評価、WSL2／複数マウント競合プリチェック、`overlay export` Linux 側適用スクリプト（[§7](#7-phase-4配布パッケージングエコシステム拡充)） | **中**（残課題は §7.3） |
+| **Phase 5A**<br>（高） | **RW 整合性・検証基準の明確化** | `--rw-std` / `--rw-fast` の `s_state` クリーン／ダーティ管理・JBD2 方針 ADR 化、`--rw-fast` 昇格基準定義、Overlay 実マウント `winfsp-tests` 拡張（[§8.1](#81-phase-5a--rw-整合性検証基準の明確化高)） | **高** |
+| **Phase 5B**<br>（中期） | **POSIX 互換境界の明確化** | ハードリンク・`xattr` / EA・`PersistentAcls`・`casefold` 等の未対応機能を `docs/requirements.md` 非目標明記または `ADR-0017` 以降で境界定義（`ADR-0016` は GUI 配布モデルに充当） | **中** |
+| **Phase 5C**<br>（中期） | **WinFsp 拡張コールバック・変更通知** | アクティブ変更通知 (`FspFileSystemNotify*`) 検討、`GetStreamInfo` / `Control` / `CreateEx` / `GetEa` 等未登録コールバックおよび `reparse*` 再評価の整理 | **中** |
+
+> [!NOTE]
+> **章立ての順序について**: 既存の設計文書・ADR からの章番号参照（`§7` = Phase 4、`§8.2` = Phase 5B 等）を維持するため、直近のホットフィックス群 **Phase 3.5（`v0.13.1`・最優先）は末尾の [§9](#9-phase-35正確性安全性の是正v0131最優先) に配置** している（着手順位は上記の通り **Phase 3.5 → Phase 5A / Phase 4**）。
 
 ---
 
@@ -149,31 +154,112 @@
 
 ### 7.1 パッケージ配布 (`winget` / ポータブル ZIP / 自己完結ビルド)
 
-- GitHub Actions の `v*.*.*` リリース自動公開ワークフロー（[.github/workflows/release.yml](../.github/workflows/release.yml)）が生成する ZIP + SHA256 を基盤に、`winget-pkgs` 用マニフェストテンプレートの整備と WinFsp 依存宣言 (`Dependencies`) を検討する。
-- 現在 `ZeroExt4Gui.exe` はフレームワーク依存の `.NET 10 Desktop Runtime` 前提となっているため、ランタイム未導入環境でもそのまま起動できる `SelfContained` / `PublishAot` 配布版のバイナリサイズ・起動時間トレードオフを実測評価する。
+- GitHub Actions の `v*.*.*` リリース自動公開ワークフロー（[.github/workflows/release.yml](../.github/workflows/release.yml)）が生成する ZIP + SHA256 を基盤に、決定論的 ZIP 生成スクリプトの整備、`release.yml` におけるタグ名とバイナリ内蔵バージョン（§9.3）の一致検証、および `winget-pkgs` 用マニフェストテンプレート・WinFsp 依存宣言 (`Dependencies`) を整備する。
+- 現在 `ZeroExt4Gui.exe` はフレームワーク依存の `.NET 10 Desktop Runtime` 前提となっているため、ランタイム未導入環境でもそのまま起動できる `SelfContained` / `PublishAot` 配布版のバイナリサイズ・起動時間トレードオフを実測評価し、配布方針を `ADR-0016` として確定する。
 
-### 7.2 WSL2 `ext4.vhdx` 連携ワークフロー強化
+### 7.2 WSL2 `ext4.vhdx`・Overlay 運用ワークフロー強化
 
-- 停止済み WSL2 仮想ディスク（`ext4.vhdx`）の安全な Read-Only 検査・高速参照手順について、`zeroext4 doctor` への WSL 稼働中プリチェック（`wsl --list --running` による二重アクセス衝突検出）および GUI/CLI 補助ガイドを拡充する。
+- **停止済みソース／多重マウント競合プリチェックの拡充**: WSL2 仮想ディスク（`ext4.vhdx`）やイメージファイル／物理ディスクに対する二重アクセスを防ぐため、`zeroext4 doctor` およびマウント前検証に WSL2 稼働中プリチェック（`wsl --list --running` やディストリ設定照合）、Hyper-V / VHD ロック検出、既存 `zeroext4.exe` マウントとの競合検出を統合する。
+- **Overlay 差分の Linux 側書き戻し補助**: `zeroext4 overlay export` が生成する `.tar` アーカイブ（`manifest.json` + `files/`）に対し、Linux 側で Whiteout・`.wh.__dir_opaque` 削除・パーミッション／所有者復元を含めて安全に適用または差分検査（`--dry-run`）できる検証済みシェルスクリプト（`apply-overlay.sh` 等）の同梱を検討する。
+
+### 7.3 Phase 4 の残課題と進め方
+
+`main` には §4.2 の `zeroext4 doctor`（CLI 実行＋GUI「詳細 & ログ」タブでの要約テキスト表示 `DoctorSummary`）が既に入っている。未達項目は以下の順序で進める（バージョン表示の一元化および `zeroext4 version` / `--version` は §9.3 として `v0.13.1` へ前倒しする）。
+
+| # | 残課題 | 依存・備考 |
+| :--- | :--- | :--- |
+| 1 | GUI 診断 UI の構造化表示（`doctor` / `fsck-lite` JSON の詳細構造化ビューア・i18n 強化） | 現在は `DoctorSummary` のテキスト表示のみ。`MainWindow.xaml` / `MainViewModel.cs` を更新 |
+| 2 | 決定論的 ZIP 生成のスクリプト化＋署名／検証手順＋インストール／アンインストール手順の文書化 | 現行 [release.yml](../.github/workflows/release.yml) は `Compress-Archive` インライン生成で決定論的でない（§7.1 の前提整備）。§9.3 のタグ＝バージョン一致検証もここで統合 |
+| 3 | `.NET` `SelfContained` / `PublishAot` の実測評価と配布モデルの ADR 化 | `ADR-0016` を充当予定（§8.2 の POSIX 境界 ADR は `ADR-0017` 以降へ繰り下げ） |
+| 4 | WSL2／VHD／他マウントとの多重アクセス競合プリチェックの `doctor`・`mount` 統合 | §7.2 の項目（WSL2 稼働状態・ソースロック検査） |
+| 5 | `overlay export` 向け Linux 側差分適用スクリプト（`.wh.*` / opaque 対応、`--dry-run` 付き）の検証・同梱 | §7.2 の項目 |
+| 6 | `winget-pkgs` 用マニフェストと WinFsp 依存宣言 | 2 の配布物整備が前提 |
 
 ---
 
 ## 8. Phase 5：RW 整合性・POSIX 境界・WinFsp 拡張
 
-### 8.1 Phase 5A — RW 整合性・検証自動化の強化（最優先）
+### 8.1 Phase 5A — RW 整合性・検証基準の明確化（高）
 
-- **`--rw` の JBD2 ジャーナル方針の ADR 化**: 現行の `--rw` は `libext2fs` の非ジャーナル更新（`non-journaled updates`）であり、クラッシュ時整合性は ext4 構造自体に依存する。JBD2 トランザクション対応の採否および異常終了時の `EXT2_ERROR_FS` 自動設定方針を ADR として明文化する。
-- **`--rw-fast-io` の既定昇格基準と Nightly 検証ジョブ化**: `fsx` 型ファザー・4 GiB スパース境界・10 スレッド並列 RW ストレス・WinFsp 公式 `winfsp-tests`（45/45 PASS）に加え、`scripts/verify_e2fsck_wsl.ps1 -RandOps` と `scripts/run_winfsp_tests.ps1` を Nightly CI ジョブ化し、既定昇格の合否基準を定義する。昇格後も `--rw-fast-io` は **extent 配置解決の読み取り専用シーケンスキャッシュにとどめ、書き込み経路では extent キャッシュを登録・参照しない**（`ADR-0015` の extent キャッシュ境界）。
+- **`s_state` (`EXT2_VALID_FS`) クリーン／ダーティ管理と JBD2 ジャーナル方針の ADR 化**:
+  - 現行の直接 RW（`--rw-std` / `--rw-fast`）は `libext2fs` の非ジャーナル更新（`non-journaled updates`）であり、クラッシュ後に `s_state` が `VALID` のまま残ると次回 Linux マウント時に `e2fsck` が自動起動しない危険がある。JBD2 トランザクション実装の採否に先立ち、**実効的な安全強化として「RW マウント開始時に `EXT2_VALID_FS` を落としてフラッシュし、正常アンマウント時のみ復元する（異常終了時は Dirty 扱い＋`EXT2_ERROR_FS` 保護方針を明文化）」設計** を優先検討し、`ADR-0017` 以降として決定する。
+- **`--rw-fast` の既定昇格基準と Overlay 実マウント検証の拡張**:
+  - `fsx` 型ファザー・4 GiB スパース境界・10 スレッド並列 RW ストレス・WinFsp 公式 `winfsp-tests`（exclusions 7 件は [testing.md](testing.md) に文書化済み）・`scripts/verify_e2fsck_wsl.ps1 -RandOps`・`scripts/run_winfsp_tests.ps1` を**リリース前に手動でフル実行**し、その合否を昇格条件とする（本リポジトリはコミット／CI の頻度が高くないため、Nightly 等の常時 CI ジョブは新設しない。実行手順と記録は [testing.md](testing.md) にチェックリストとして残す）。
+  - あわせて `scripts/run_winfsp_tests.ps1` の対象を `--overlay-fast` モードにも拡張し、Overlay の Win32 セマンティクス互換（リネーム・属性・削除／再作成）を実マウントで継続検証できるようにする。昇格後も `--rw-fast` は **extent 配置解決の読み取り専用シーケンスキャッシュにとどめ、書き込み経路では extent キャッシュを登録・参照しない**（`ADR-0015` の extent キャッシュ境界）。
+- **`ro_compat` / `incompat` ゲート厳格化（§9.2）との連携**: `--rw-std` / `--rw-fast` で安全に扱える feature 集合（`bigalloc`・`quota`・`project`・`orphan_present`・`casefold` 等）の恒久方針を上記 ADR と同じ文脈で確定する。
 
 ### 8.2 Phase 5B — POSIX 互換境界の明確化
 
+> **ADR 番号の充当状況**: `ADR-0016` は Phase 4 の GUI 配布モデル（§7.3 #3）に充当予定のため、本 Phase の POSIX 互換境界 ADR は **`ADR-0017` 以降**とする（[ADR-0015](adr/0015-extent-resolution-single-layer-and-fast-io-options.md) が `ADR-0016` 以降への繰り下げを記録済み）。
+
 | 機能 | 現状 | 今後の方針 |
 | :--- | :--- | :--- |
-| ハードリンク | `i_links_count` の参照・デクリメントのみ実装（新規リンク作成経路なし） | [要件定義書](requirements.md) で非目標と明記するか、対応する場合は `ADR-0016` 以降で境界を定義 |
+| ハードリンク | `i_links_count` の参照・デクリメントのみ実装（新規リンク作成経路なし） | [要件定義書](requirements.md) で非目標と明記するか、対応する場合は `ADR-0017` 以降で境界を定義 |
 | `xattr` / EA | `libext2fs` の `ext_attr.c` はリンク済みだが WinFsp `GetEa`/`SetEa` および `user.*` 読取 API 未実装 | コンテナイメージ・SELinux/ACL 付きボリューム閲覧以外の対応要否を整理 |
 | UID/GID・ACL | `PersistentAcls = 0`・既定 SD 返却（`v0.11.0` で `--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode` を追加済み） | Windows 側からの動的 `chown`/`chmod`/ACL 変更をスコープ外とするか検討 |
+| `bigalloc` / `casefold` / `quota` / `project` / `ea_inode` / `largedir` | 上流 `EXT2_LIB_FEATURE_*_SUPP` マスクに含まれるため `unsupported_*` に現れず、**個別検証なしでマウント通過**（§9.2 で安全ゲートを厳格化） | 「明示拒否 / RO のみ制限付き許可（診断表示）/ 完全対応」の 3 段階方針をテストで固定し、`mkfs.ext4 -O` fixture で回帰化 |
 
-### 8.3 Phase 5C — WinFsp 拡張コールバック・変更通知
+### 8.3 Phase 5C — WinFsp 拡張コールバック・変更通知・検証カバレッジ
 
-- **`ReadDirectoryChangeNotification` (dirnotify) の検討**: 未実装のため Explorer の自動更新（F5 不要化）やビルドツールのファイル監視に影響する。RO / Overlay / RW 各モードでの実装コストと通知精度を評価する。
-- **未実装 WinFsp コールバックの整理**: `GetStreamInfo` / `Control` / `CreateEx` / `LockArea`・`UnlockArea`（バイトレンジロック）および 255 UTF-8 バイト上限（ext4 仕様）の扱いを整理する。特にバイトレンジロック未実装下で `--rw` と共有 `mmap`（GGUF モデル共有等）を併用する際の注意点を [SECURITY.md](../SECURITY.md) や利用ガイドへ明記する。
+`src/driver/winfsp_driver.c` の `FSP_FILE_SYSTEM_INTERFACE` テーブル（[winfsp.h](../third_party/winfsp/include/winfsp/winfsp.h)）で**未登録のコールバック**は `GetStreamInfo` / `Control` / `CreateEx` / `OverwriteEx` / `GetEa` / `SetEa` / `DispatcherStopped` である（`GetSecurity` / `SetSecurity` は登録済み・`PersistentAcls = 0` で既定 SD 返却）。
+
+- **ディレクトリ変更通知（`FspFileSystemNotifyBegin` / `FspFileSystemNotify` / `FspFileSystemNotifyEnd`）の検討**: WinFsp における変更通知は `FSP_FILE_SYSTEM_INTERFACE` のコールバックではなく能動通知 API で駆動する仕組みであり、未接続のため Explorer の自動更新（F5 不要化）やビルドツールのファイル監視に影響する。RO / Overlay / RW 各モードでの実装コスト・通知精度と `dirnotify_test` 有効化の可否を評価する。
+- **未登録 WinFsp コールバック（`GetStreamInfo` / `Control` / `CreateEx` / `GetEa`・`SetEa`）の整理**: `GetStreamInfo` 未実装は ADS 列挙やバックアップ／インデクサ系 API の挙動に影響し、`Control` / `CreateEx` は拡張 IOCTL や作成時 EA／リパース処理に関わるため、各コールバックの対応／非対応（`STATUS_NOT_SUPPORTED` 維持）を Phase 5C で整理する。
+- **バイトレンジロックと共有 `mmap` の注意点文書化**: WinFsp のバイトレンジロック（`IRP_MJ_LOCK_CONTROL`）は主にカーネルドライバ側で処理され、ユーザー空間インターフェースの明示ロックテスト（`winfsp-tests` の `-lock*` 除外）や Linux 側との同時ロック協調はサポート対象外である。RW モード（`--rw-std` / `--rw-fast`）と共有 `mmap` を併用する際の排他制約を [SECURITY.md](../SECURITY.md) や [利用ガイド](guides/usage.md) に明記する。
+- **`winfsp-tests` 除外 7 項目の再整理（`reparse*` の再評価と `namelen` 上限の明確化）**:
+  - [scripts/run_winfsp_tests.ps1](../scripts/run_winfsp_tests.ps1) で現在除外されている 7 項目の内訳は `reparse*` / `dirnotify_test` / `lock*` / `create_fileattr_test` / `setfileinfo_test` / `create_namelen_test` / `querydir_namelen_test` である。
+  - このうち **`reparse*`** は `v0.11.0` で `ReparsePoints = 1`・`ResolveReparsePoints` 等が実装済みになったため、現実装で通過・再有効化できるか再評価する。
+  - 一方 **`create_namelen_test` / `querydir_namelen_test`**（254 UTF-16 文字＝762 UTF-8 バイト長テスト）が除外されている理由は、`VolumeParams.MaxComponentLength = EXT2_NAME_LEN`（255）と Win32 の UTF-16 文字数単位との違いではなく、**ext4 オンディスク仕様そのものがファイル名上限 255 UTF-8 バイトであるため**（3 バイト日本語文字は物理的に約 85 文字までしか格納不可）。これは変換では解消できない恒久仕様差として [testing.md](testing.md) に明確化する。
+
+---
+
+## 9. Phase 3.5：正確性・安全性の是正（`v0.13.1`、最優先）
+
+Phase 4（配布チャネル拡大）より前に、容量表示・機能マウントガード・バージョン管理・検証ドキュメントの正確性を固めるためのホットフィックス群。**CLI / VFS の破壊的変更は含めない**。
+
+### 9.1 空き容量レポートの正確化（Linux `df` 整合 & Overlay 一貫性）
+
+Windows Explorer の容量表示は `src/driver/winfsp_driver.c` の `FspGetVolumeInfo` が `ext4_vfs_statfs()` の結果をそのまま渡すため、`statfs` 層の計算がそのまま UI に現れる。
+
+| 箇所 | 問題 |
+| :--- | :--- |
+| [src/vfs/op_statfs.c](../src/vfs/op_statfs.c) | `ext2fs_free_blocks_count(sb)` をそのまま返し、Linux `ext4_statfs`（非 root 向け `f_bavail`）のように `s_r_blocks_count`（root 予約ブロック）を控除しない。また `total_bytes` もメタデータオーバーヘッド（`s_overhead_clusters`）を含んだ生ブロック総数を返している |
+| [src/disk/superblock_probe.c](../src/disk/superblock_probe.c) | 同様の `total_bytes` / `free_bytes` 計算が重複している（`inspect` と `statfs` で二重定義） |
+| [src/overlay/overlay_vfs.c](../src/overlay/overlay_vfs.c) | `overlay_vfs_statfs()` が `free_bytes` だけを NTFS Upperdir の `GetDiskFreeSpaceExW` 空き容量で上書きし、`total_bytes` を Lower ext4 のまま残しているため、Upperdir 側の空きが大きい環境では **`free_bytes > total_bytes`** となる不整合（Windows Explorer での使用量・棒グラフ破綻）が起きる |
+
+- **重要な設計上の注意（二重控除の禁止）**:
+  - ext4 の内部ジャーナル（`EXT2_JOURNAL_INO`）はブロックビットマップ上で既に「使用済み」として割り当て済みであり、`ext2fs_free_blocks_count(sb)` には含まれていない。したがって **空きブロック数からジャーナルブロック数を差し引いてはならない**（差し引くと二重控除になる。Linux `df` で使用量に差異が出る主因は、主に `f_bavail = free - r_blocks` の root 予約控除と `s_overhead_clusters` による `f_blocks` 補正である）。
+- **対応方針**:
+  1. **Lower ext4 の単一統計ヘルパ化**: `ext4_vfs_lower_statfs()` と `superblock_probe.c` が共有する単一の計算ヘルパを用意し、RO / RW の `free_bytes` は root 予約ブロックを差し引いた利用可能容量（`free_blocks_count > r_blocks_count ? free_blocks_count - r_blocks_count : 0`、Linux `df` の `Available` 相当）とし、Linux `df` との仕様比較（`s_overhead_clusters` の扱い・Explorer が `Used = Total - Free` を表示する仕様との整合）を整理したうえで統一する。
+  2. **Overlay `statfs` の `free <= total` 整合（Upper 空き容量の正確な維持）**: Overlay は実際には NTFS Upperdir へ書き込むため、Lower ext4 が満杯（空き 0）でも Upper に空きがあれば書込可能であり、逆に Lower に空きがあっても Upper が満杯なら `-ENOSPC` になる。そのため Lower の空きを返すのではなく、**`total_bytes` と `free_bytes` の整合（`0 <= free_bytes <= total_bytes`）を保つ計算式** へ是正する（例：Linux `overlayfs` に倣い Upper NTFS ボリュームの `total_upper` / `avail` を返す方式、または「Lower 使用量相当 ＋ Upper 空き容量」を `total_bytes` として `free_bytes = avail` を返す方式を比較決定し、`overlay status` でも内訳を確認可能にする）。
+  3. **テスト**: `mkfs` 済みイメージおよび空き容量の少ない／大きい仮想フォルダを用いた `statfs` / `inspect --json` / Overlay `free_bytes <= total_bytes` の回帰テストを追加する。
+
+### 9.2 `ro_compat` / `incompat` 機能ゲートの厳格化（無検証 RW マウントの解消）
+
+[src/vfs/op_init.c](../src/vfs/op_init.c) のマウントゲートは、RO 側が `unsupported_incompat` のみ、RW 側が `encrypt` / `verity` / 外部ジャーナル / `unsupported_ro_compat` / `RO_COMPAT_READONLY` / `shared_blocks` のみを遮断している。一方 [ext2fs.h](../third_party/e2fsprogs/lib/ext2fs/ext2fs.h) の `EXT2_LIB_FEATURE_INCOMPAT_SUPP` / `EXT2_LIB_FEATURE_RO_COMPAT_SUPP` には **`bigalloc` / `quota` / `project` / `orphan_present` / `casefold` / `ea_inode` / `largedir`** 等も含まれるため、ZeroExt4 側で動作検証していない機能が **`unsupported_* == 0` のまま無検証で RW マウントを通過** している。
+
+- **RW で通過する実害**: `--rw-std` / `--rw-fast` は非ジャーナル直接更新のため、`quota` / `project` 有効ボリュームでは quota 情報と実ブロック／inode 数が不整合になり、`orphan_present` では未回収 orphan により領域リークが生じ、`bigalloc`（`EXT2_CLUSTER_RATIO > 1`）ではクラスター単位アロケーションや `src/extent/`・`fsck-lite` のブロック前提が崩れる。また `incompat` の `casefold` / `ea_inode` も独自ルールを考慮せず RW 変更する危険がある。
+- **対応方針（`v0.13.1`・安全側既定）**:
+  1. **ZeroExt4 独自の検証済み feature マスクを導入**: 上流 `EXT2_LIB_FEATURE_*_SUPP` への丸投げをやめ、`AGENTS.md` §3 #4（安全ガードを既定で回避不可にする）に沿って、RW（`--rw-std` / `--rw-fast`）は検証済み feature のみ許可し、**未検証の `quota` / `project` / `orphan_present` / `bigalloc` / `casefold` / `ea_inode` 等は RW で `-ENOTSUP` 明示拒否する**（`--force-dirty` のような安易なバイパスフラグで未対応機能 RW を解禁しない。また `bigalloc` は RO Fast I/O / `fsck-lite` 側でもクラスター単位の整合検証が終わるまで RO 側の扱いも明示警告または制限対象とする）。恒久的な対応範囲は Phase 5A / 5B で決定する。
+  2. **マスク二重定義の解消**: [src/disk/superblock_probe.c](../src/disk/superblock_probe.c) の ext4 判定（手書き `ro_compat` マスク `~(SPARSE_SUPER | LARGE_FILE | 0x0004)`）と各所の feature ビット検査を共通定数へ整理する。
+  3. **MMP (`EXT4_FEATURE_INCOMPAT_MMP`) の診断品質改善**: [compat/include/config.h](../compat/include/config.h) に `CONFIG_MMP` が未定義のため `EXT4_LIB_INCOMPAT_MMP == 0` となり、現状は `unsupported_incompat` (`0x00000100`) として RO / RW とも `-ENOTSUP` 拒否される（挙動自体は安全側だが、メッセージがビット値表記のみで原因が分かりにくい）。`inspect` / `fsck-lite` / マウント拒否メッセージで「MMP (Multi-Mount Protection) が有効なため、Linux 側でアンマウントしてから開いてください」と個別理由を出す。
+  4. **`mkfs.ext4 -O` 実 fixture 回帰テスト**: 現在の `zeroext4 mkfs`（[src/vfs/op_init.c](../src/vfs/op_init.c)）は `has_journal` / `bigalloc` / `quota` / `casefold` / `mmp` 等を生成しないため上記ガードがテストを通過していない。最小限のテスト用機能フラグ入りイメージ生成または fixture による回帰テストを CTest に追加する。
+
+### 9.3 `zeroext4 version` / `--version` と版数情報の一元化
+
+- [CMakeLists.txt](../CMakeLists.txt) の `project(ZeroExt4 C ...)` に `VERSION` を宣言し、生成ヘッダ（および Win32 `.rc` バージョンリソース）から単一のバージョン定数を供給する。
+- [gui/ZeroExt4.Gui/ZeroExt4.Gui.csproj](../gui/ZeroExt4.Gui/ZeroExt4.Gui.csproj) の `<Version>`／アセンブリバージョンも同期対象に含め、[.github/workflows/release.yml](../.github/workflows/release.yml) でリリースタグ（`v*.*.*`）との不一致を検出できるようにする（§7.1 連携）。
+- `zeroext4 version` / `--version` サブコマンド（`--json` 対応）を追加し、ZeroExt4 本体・同梱 `libext2fs`・WinFsp ランタイムのバージョンを表示できるようにする。
+
+### 9.4 文書・版数・静的解析の陳腐化解消
+
+- **[SECURITY.md](../SECURITY.md) の更新**: サポート対象バージョン表が `v0.12.x` / `<= v0.11.x` のままになっているため `v0.13.x` へ追従し、旧フラグ表記（`--overlay` 等）を現行 6 択体系へ合わせる。
+- **[docs/testing.md](testing.md) の最新化**: GUI 自動テスト件数が `12 件` のまま（`70f809f` で `ActiveMountTelemetry_DeduplicationAndIcon` を追加し実体は **13 件**）、また §5 の手動検証手順に旧フラグ（`--rw` / `--rw --rw-fast-io` / `--overlay`）が残っているため現行仕様へ同期する（CTest は 7 スイート 60 関数で現状と一致済み）。
+- **既知 `/analyze` 警告の整理**: [src/cli/main.c](../src/cli/main.c) やテストファイルに残っている既存の MSVC `/analyze` 警告（`C6262` 大容量スタックバッファ、`tests/` の `C6001` / `C6054` / `C28112` 等）の棚卸し・削減を進める。
+
+---
+
+## 10. 進捗管理の方針
+
+roadmap はマイルストーンと設計上の安全境界を管理し、個別タスクの詳細管理・優先順位追跡は GitHub Issues を正として運用する。Phase 3.5（§9）および Phase 4（§7.3）の残課題は実装着手単位で Issue 化して追跡する。
+
