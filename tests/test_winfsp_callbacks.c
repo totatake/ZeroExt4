@@ -54,6 +54,8 @@ static int test_winfsp_interface_e2e(void) {
     /* GetVolumeInfo & SetVolumeLabel */
     TEST_ASSERT_EQ_INT(STATUS_SUCCESS, iface->GetVolumeInfo(fs, &vol_info));
     TEST_ASSERT(vol_info.TotalSize >= 8ULL * 1024ULL * 1024ULL);
+    TEST_ASSERT_EQ_INT(STATUS_SUCCESS, iface->SetVolumeLabel(fs, L"", &vol_info));
+    TEST_ASSERT(wcscmp(vol_info.VolumeLabel, L"ZeroExt4") == 0);
     TEST_ASSERT_EQ_INT(STATUS_SUCCESS, iface->SetVolumeLabel(fs, L"NEW_VOL", &vol_info));
     TEST_ASSERT(wcsncmp(vol_info.VolumeLabel, L"NEW_VOL", 7) == 0);
 

@@ -385,7 +385,7 @@ static NTSTATUS FspGetVolumeInfo(FSP_FILE_SYSTEM *FileSystem, FSP_FSCTL_VOLUME_I
     if (vol.volume_label[0] != '\0') {
         ext4_utf8_to_wide(vol.volume_label, wlabel, _countof(wlabel));
     } else {
-        wcscpy_s(wlabel, _countof(wlabel), L"ext4");
+        wcscpy_s(wlabel, _countof(wlabel), L"ZeroExt4");
     }
     wcsncpy_s(VolumeInfo->VolumeLabel, _countof(VolumeInfo->VolumeLabel), wlabel, _TRUNCATE);
     VolumeInfo->VolumeLabelLength = (UINT16)(wcslen(VolumeInfo->VolumeLabel) * sizeof(WCHAR));
