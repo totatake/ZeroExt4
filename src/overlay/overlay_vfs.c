@@ -2726,9 +2726,15 @@ int overlay_vfs_statfs(ext4_vfs_ctx_t *ctx, ext4_volume_stat_t *out_vol) {
     if (rc != 0) return rc;
     if (ctx->overlay && !ctx->read_only) {
         ULARGE_INTEGER avail, total_upper, free_upper;
+        uint64_t lower_used = (out_vol->total_bytes > out_vol->free_bytes)
+                                  ? (out_vol->total_bytes - out_vol->free_bytes)
+                                  : 0ULL;
         if (GetDiskFreeSpaceExW(ctx->overlay->upper_dir_w, &avail, &total_upper, &free_upper)) {
-            /* Report writable NTFS upperdir free space alongside total capacity */
+            /* Preserve lower used size + writable upperdir free space so 0 <= free_bytes <= total_bytes. */
             out_vol->free_bytes = avail.QuadPart;
+            out_vol->total_bytes = (lower_used <= UINT64_MAX - avail.QuadPart)
+                                       ? (lower_used + avail.QuadPart)
+                                       : UINT64_MAX;
         }
         out_vol->read_only = 0;
     }

@@ -12,7 +12,7 @@
 Windows 10 / 11 x64 環境（Visual Studio 2022 + Python 3.x + 任意で `.NET 10 SDK`）で以下を実行します（**WinFsp SDK はビルド・自動テスト実行時には不要**で、[winfsp.h](../third_party/winfsp/include/winfsp/winfsp.h) と `winfsp_driver_create_test_fs()` によるインプロセス検証に対応しています）：
 
 ```powershell
-# 1. コア C11 ビルド + CTest 7 スイート + GUI ビルド + GUI 自動テスト 12 件 + --self-test
+# 1. コア C11 ビルド + CTest 7 スイート + GUI ビルド + GUI 自動テスト 13 件 + --self-test
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_test.ps1
 
 # 2. C/CMake/CTest のみ（-SkipGui）
@@ -31,7 +31,7 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 
 ## 2. C/C++ 単体・結合テスト (`ctest` / `zeroext4_tests.exe`)
 
-[tests/test_main.c](../tests/test_main.c) には 7 つの CTest スイート（計 **60 テスト関数**）が登録されています。`zeroext4_tests.exe --suite <name>` でスイート単位の実行も可能です。
+[tests/test_main.c](../tests/test_main.c) には 7 つの CTest スイート（計 **62 テスト関数**）が登録されています。`zeroext4_tests.exe --suite <name>` でスイート単位の実行も可能です。
 
 ### 2.1 `win32_io` ([tests/test_win32_io.c](../tests/test_win32_io.c))
 
@@ -53,6 +53,7 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 | `test_probe_extended_diagnostics_and_mount_advice` | 可読機能フラグ名配列、`last_mount_time`/`last_fsck_time`/`fsck_error_count`、クリーン/Dirty/`encrypt`/スーパーブロック CRC32C 破損時の `ext4_evaluate_mount_advice` 検証 |
 | `test_unsupported_feature_detection_and_ignore_csum` | `verity`/`encrypt`/外部ジャーナル (`s_journal_dev`) 時の RW `-ENOTSUP` 拒否、`journal_dev` 全拒否、CRC32C 破損時の `--ignore-csum-errors` RO 救出／RW `-EINVAL` 拒否検証 |
 | `test_fsck_lite_clean_and_corruptions` | `ext4_fsck_lite_run` の正常イメージ診断、重複物理ブロック・孤立 inode チェーン検出、実行前後イメージバイト不変（厳密 RO）検証 |
+| `test_space_calculation_and_rw_feature_gates` | `ext4_compute_space_from_counts()` と `statfs`/`probe` 一致、MMP 個別診断、`bigalloc`/`quota`/`project`/`orphan_present`/`casefold`/`ea_inode`/`largedir` の RW `-ENOTSUP` 拒否検証 |
 
 ### 2.3 `vfs_operations` ([tests/test_vfs_operations.c](../tests/test_vfs_operations.c))
 
@@ -129,24 +130,26 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 | :--- | :--- |
 | `test_cli_option_conflicts` | 排他 6 モードの併用、`--overlay-fast` / `--overlay-std` のパス欠落、`--rw-std` / `--rw-fast` での `--ignore-csum-errors` 併用がすべて `stage":"args"`・`code:-22` (`-EINVAL`) で拒否されること |
 | `test_cli_removed_legacy_options` | 削除済み旧フラグ（`--ro` / `--rw` / `--overlay` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io` / `--direct-io` / `--no-direct-io`）が `stage":"args"`・`code:-22` (`-EINVAL`) で移行案内付き拒否されること、および現行 6 モード（＋既定無指定）が引数検証を通過すること |
+| `test_cli_version_command` | `zeroext4 version --json` / `zeroext4 --version` が終了コード 0 でバージョン文字列・`libext2fs`・WinFsp 情報を出力すること |
 
 ---
 
 ## 3. GUI 自動テスト (`ZeroExt4.Gui.Tests` / `--self-test`)
 
-[gui/ZeroExt4.Gui.Tests/Program.cs](../gui/ZeroExt4.Gui.Tests/Program.cs) に **12 件** の自動テストが実装されており、`scripts/build_gui.ps1` ではテスト実行に加えて実バイナリの `ZeroExt4Gui.exe --self-test` も検証します。
+[gui/ZeroExt4.Gui.Tests/Program.cs](../gui/ZeroExt4.Gui.Tests/Program.cs) に **13 件** の自動テストが実装されており、`scripts/build_gui.ps1` ではテスト実行に加えて実バイナリの `ZeroExt4Gui.exe --self-test` も検証します。
 
 | テスト名 | 主な検証内容 |
 | :--- | :--- |
 | `JsonParsing_ScanResponse` | `zeroext4 list/inspect --json`（`partition_uuid`・機能フラグ名・`mount_advice` 含む）および `doctor --json` 出力のデシリアライズ検証 |
 | `JsonParsing_LsAndMountEvents` | `ls --json` および `--json-events` リアルタイム統計イベントパース検証 |
-| `ArgBuilder_MountVariantsAndPreview` | Read-Only / `--overlay` / `--rw` / `doctor` / `overlay` 等に応じた `zeroext4.exe` 引数組み立て検証 |
+| `ArgBuilder_MountVariantsAndPreview` | `--ro-fast` / `--ro-std` / `--overlay-fast` / `--overlay-std` / `--rw-std` / `--rw-fast` / `doctor` / `overlay` 等に応じた `zeroext4.exe` 引数組み立て検証 |
 | `DriveLetterAndOverlayValidation` | ドライブレター空き判定・Upperdir v2/v1 マーカー・破損／未知バージョン検出・非空未識別拒否検証 |
 | `DriveLetter_SafeUnmountTarget` | GUI 側「残留ドライブ解除」における対象ボリューム判定（システムドライブ保護）検証 |
 | `Localization_CompletenessAndSwitching` | `Strings.en.xaml` / `Strings.ja.xaml` 間のリソースキー網羅性および即時言語切替検証 |
 | `MountErrorTranslator` | コアエラーコードのローカライズ翻訳メッセージ解決（Upperdir 拒否・破損・未対応バージョン含む）検証 |
 | `SettingsService_RoundTrip` | `gui_settings.json` の設定・プリセット保存／復元往復検証 |
 | `MainViewModel_ValidationAndPreview` | マウント前入力検証・Dirty ボリューム時の RW 自動抑止／プリセット強制変換・CLI プレビュー更新検証 |
+| `ActiveMountTelemetry_DeduplicationAndIcon` | リアルタイム I/O 履歴（60 サンプル上限・ピーク計算・`累計書込`）、複数マウント時 `すべて安全にアンマウント` 表示条件、埋込マルチ解像度アイコン検証 |
 | `TrayIconService_MountUnmountMenuRebuild` | マウント／アンマウントに伴うシステムトレイメニュー再構築検証 |
 | `LiveCoreCli_InspectAndBrowseIntegration` | 実 `zeroext4.exe` サブプロセス起動による `inspect`（拡張診断）／`doctor`／`overlay`（`diff`/`validate`/`export`/`reset`）／`ls --json` 疎結合統合検証 |
 | `Phase3_FsckLiteArgsAndLiveIntegration` | `BuildFsckLiteArgs` および実 `zeroext4.exe fsck-lite --json` サブプロセス起動による `FsckLiteReport` JSON 統合検証 |
@@ -182,8 +185,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\run_sanitizers.ps1 -Mode anal
 
 1. **オフライン CLI 操作**: `zeroext4.exe` で `mkfs` → `inspect` → `mkdir` → `write` → `cat` → `extents` → `mv` → `ls` → `rm` の一連操作を確認。
 2. **WinFsp ドライブマウント & 並列負荷**: テストイメージへの WinFsp 経由 RO/RW マウント＋マルチスレッド並列アクセス、昇格環境で Explorer にドライブが表示されること（[ADR-0009](adr/0009-elevated-drive-letter-visibility.md)）、および `unmount` が非 WinFsp ドライブを誤解除しないことを確認。
-3. **WinFsp Overlay マウント (`--overlay`)**: Lower ファイル読取・Upper 新規作成・Copy-up 書込後に Lower イメージが 1 バイトも変更されていないこと、および別 UUID イメージに対する `.wh.__ext4_lower_id` 拒否を確認。
+3. **WinFsp Overlay マウント (`--overlay-fast` / `--overlay-std`)**: Lower ファイル読取・Upper 新規作成・Copy-up 書込後に Lower イメージが 1 バイトも変更されていないこと、および別 UUID イメージに対する `.wh.__ext4_lower_id` 拒否を確認。
 4. **Upstream Zero-Patch 分離検証**: `third_party/e2fsprogs/` 配下に `_MSC_VER` / `_WIN32` / `windows.h` 等の Windows 固有記述が混入していないことを確認（[ADR-0005](adr/0005-zero-patch-e2fsprogs-compat-layer.md)）。
 5. **非破壊ヘッダ生成確認（クロスプラットフォーム可）**: `python3 scripts/generate_e2fsprogs_headers.py ...` が警告・エラーなしで終了することを確認。
-6. **WSL2 Linux 実カーネル (`mount -o loop`) ＆ `e2fsck -fn` 双方向クロス検証（任意・WSL2 環境）**: [scripts/verify_e2fsck_wsl.ps1](../scripts/verify_e2fsck_wsl.ps1) により、`--rw` および `--rw --rw-fast-io` の双方で (A) ZeroExt4 WinFsp 実マウント書き込み（固定ワークロード＋ランダム `rand_fsx.bin`、`-RandSeed`/`-RandOps` 可変、計 51 ファイル）→ `e2fsck -fn`（Pass 1–5）→ Linux カーネル `mount -t ext4 -o loop,ro` SHA-256 一致 → ZeroExt4 RO Direct Extent I/O SHA-256 一致、(B) Linux カーネル `mkfs.ext4`＋`mount -o loop`（`fallocate` `UNINIT` エクステント・スパースホール・断片化含む）→ ZeroExt4 RO Direct Extent I/O 全件照合 → ZeroExt4 RW 編集 → `e2fsck -fn` → Linux カーネル再マウント SHA-256 一致を検証。
-7. **WinFsp 公式テストスイート（`winfsp-tests-x64.exe`）実マウント互換検証（任意・`winfsp-tests` + WSL2 環境）**: [scripts/run_winfsp_tests.ps1](../scripts/run_winfsp_tests.ps1) により、`--rw` および `--rw --rw-fast-io` の実マウントに対し上流 `--fuse-external --resilient --case-insensitive --case-insensitive-cmp` の ext4 適用可能 **45 項目**（`create_*`, `getfileinfo`, `delete_*`, `rename_*`, `get/setvolinfo`, `getsecurity`, `rdwr_*`, `flush*`, `querydir*`, `exec_*`）＋事後 `e2fsck -fn` を実行。なお Reparse Point (`reparse*`)・ディレクトリ変更通知 (`dirnotify_test`)・バイトレンジロック (`lock*`)・Windows 専用属性永続化 (`create_fileattr_test`, `setfileinfo_test`)・254 文字 3 バイト文字＝762 UTF-8 バイト長テスト (`create_namelen_test`, `querydir_namelen_test`, ext4 上限は 255 UTF-8 バイト) の 7 項目は仕様差のため既定で除外している。
+6. **WSL2 Linux 実カーネル (`mount -o loop`) ＆ `e2fsck -fn` 双方向クロス検証（任意・WSL2 環境）**: [scripts/verify_e2fsck_wsl.ps1](../scripts/verify_e2fsck_wsl.ps1) により、`--rw-std` および `--rw-fast` の双方で (A) ZeroExt4 WinFsp 実マウント書き込み（固定ワークロード＋ランダム `rand_fsx.bin`、`-RandSeed`/`-RandOps` 可変、計 51 ファイル）→ `e2fsck -fn`（Pass 1–5）→ Linux カーネル `mount -t ext4 -o loop,ro` SHA-256 一致 → ZeroExt4 `--ro-fast` SHA-256 一致、(B) Linux カーネル `mkfs.ext4`＋`mount -o loop`（`fallocate` `UNINIT` エクステント・スパースホール・断片化含む）→ ZeroExt4 `--ro-fast` 全件照合 → ZeroExt4 RW 編集 → `e2fsck -fn` → Linux カーネル再マウント SHA-256 一致を検証。
+7. **WinFsp 公式テストスイート（`winfsp-tests-x64.exe`）実マウント互換検証（任意・`winfsp-tests` + WSL2 環境）**: [scripts/run_winfsp_tests.ps1](../scripts/run_winfsp_tests.ps1) により、`--rw-std` および `--rw-fast` の実マウントに対し上流 `--fuse-external --resilient --case-insensitive --case-insensitive-cmp` の ext4 適用可能 **45 項目**（`create_*`, `getfileinfo`, `delete_*`, `rename_*`, `get/setvolinfo`, `getsecurity`, `rdwr_*`, `flush*`, `querydir*`, `exec_*`）＋事後 `e2fsck -fn` を実行。なお Reparse Point (`reparse*`)・ディレクトリ変更通知 (`dirnotify_test`)・バイトレンジロック (`lock*`)・Windows 専用属性永続化 (`create_fileattr_test`, `setfileinfo_test`)・254 文字 3 バイト文字＝762 UTF-8 バイト長テスト (`create_namelen_test`, `querydir_namelen_test`, ext4 上限は 255 UTF-8 バイト) の 7 項目は仕様差のため既定で除外している。

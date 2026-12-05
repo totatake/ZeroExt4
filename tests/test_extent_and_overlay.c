@@ -535,6 +535,14 @@ static int test_overlay_vfs_and_persistence(void) {
         TEST_ASSERT(strncmp(col.names[i], ".wh.", 4) != 0);
     }
 
+    /* Overlay statfs must always report 0 <= free_bytes <= total_bytes */
+    {
+        ext4_volume_stat_t ov_vol;
+        TEST_ASSERT_EQ_INT(0, ext4_vfs_statfs(ctx, &ov_vol));
+        TEST_ASSERT(ov_vol.free_bytes <= ov_vol.total_bytes);
+        TEST_ASSERT_EQ_INT(0, ov_vol.read_only);
+    }
+
     /* WinFsp callback smoke test on Overlay */
     {
         FSP_FILE_SYSTEM *fs = NULL;

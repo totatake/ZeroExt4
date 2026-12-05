@@ -183,6 +183,22 @@ static int test_cli_removed_legacy_options(void) {
     return 0;
 }
 
+static int test_cli_version_command(void) {
+    char out[4096];
+    int rc;
+
+    rc = run_cli(out, sizeof(out), "version --json");
+    TEST_ASSERT_EQ_INT(0, rc);
+    TEST_ASSERT(strstr(out, "\"version\":\"0.13.1\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"libext2fs_version\":") != NULL);
+
+    rc = run_cli(out, sizeof(out), "--version");
+    TEST_ASSERT_EQ_INT(0, rc);
+    TEST_ASSERT(strstr(out, "ZeroExt4 0.13.1") != NULL);
+
+    return 0;
+}
+
 int run_suite_cli_options(void) {
     int suite_failures = 0;
     printf("\n=== Suite: cli_options ===\n");
@@ -190,5 +206,6 @@ int run_suite_cli_options(void) {
     DeleteFileA(g_cli_missing_src);
     RUN_TEST(test_cli_option_conflicts);
     RUN_TEST(test_cli_removed_legacy_options);
+    RUN_TEST(test_cli_version_command);
     return suite_failures;
 }

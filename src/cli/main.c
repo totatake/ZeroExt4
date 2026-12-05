@@ -1,3 +1,4 @@
+#include "zeroext4_version.h"
 #include "../common/ext4_errno.h"
 #include "../disk/disk_scanner.h"
 #include "../disk/partition_table.h"
@@ -93,6 +94,7 @@ static void print_usage(void) {
     printf(
         "ZeroExt4 (zeroext4) - libext2fs + WinFsp ext2/ext3/ext4 User-Space Driver & CLI\n\n"
         "Usage:\n"
+        "  zeroext4 version [--json]     (also --version / -v)\n"
         "  zeroext4 list [<image_or_disk>] [--json]\n"
         "  zeroext4 inspect <image_or_disk> [--partition <N>] [--json]\n"
         "  zeroext4 fsck-lite <image_or_disk> [--partition <N>] [--json]\n"
@@ -865,15 +867,23 @@ static int cmd_cat(int argc, char **argv) {
     }
     rc = ext4_vfs_open(ctx, path, 0, &h);
     if (rc == 0) {
-        uint8_t buf[65536];
+        enum { CAT_BUF_SIZE = 65536 };
+        uint8_t *buf = (uint8_t *)malloc(CAT_BUF_SIZE);
         uint64_t off = 0;
+        if (!buf) {
+            ext4_vfs_close_handle(h);
+            ext4_vfs_unmount(ctx);
+            fprintf(stderr, "cat failed: out of memory\n");
+            return 1;
+        }
         while (1) {
             uint32_t got = 0;
-            rc = ext4_vfs_read(ctx, h->ino, buf, off, sizeof(buf), &got);
+            rc = ext4_vfs_read(ctx, h->ino, buf, off, CAT_BUF_SIZE, &got);
             if (rc != 0 || got == 0) break;
             fwrite(buf, 1, got, stdout);
             off += got;
         }
+        free(buf);
         ext4_vfs_close_handle(h);
     }
     ext4_vfs_unmount(ctx);
@@ -1680,6 +1690,7 @@ static int cmd_doctor(int argc, char **argv) {
 
     if (json) {
         printf("{");
+        printf("\"zeroext4_version\":"); print_json_str(ZEROEXT4_VERSION_STRING); putchar(',');
         printf("\"overall_status\":"); print_json_str(overall); putchar(',');
         printf("\"is_elevated\":%s,", elevated ? "true" : "false");
         printf("\"physical_disk_access\":%s,", elevated ? "true" : "false");
@@ -1721,6 +1732,7 @@ static int cmd_doctor(int argc, char **argv) {
         fflush(stdout);
     } else {
         printf("ZeroExt4 Doctor (%s)\n", overall);
+        printf("  ZeroExt4 Version  : %s\n", ZEROEXT4_VERSION_STRING);
         printf("  Process Elevation : %s (%s)\n",
                elevated ? "Administrator" : "Standard User",
                elevated ? "physical disk access enabled" : "image files only; elevate for \\\\.\\PhysicalDriveX");
@@ -2051,6 +2063,42 @@ static int cmd_overlay(int argc, char **argv) {
     return 1;
 }
 
+static int cmd_version(int argc, char **argv) {
+    int json = has_flag(argc, argv, "--json");
+    const char *e2_ver = NULL;
+    const char *e2_date = NULL;
+    char winfsp_dll[512] = {0};
+    char winfsp_ver[64] = {0};
+    int winfsp_ok;
+
+    ext2fs_get_library_version(&e2_ver, &e2_date);
+    winfsp_ok = winfsp_driver_get_runtime_info(winfsp_dll, sizeof(winfsp_dll),
+                                               winfsp_ver, sizeof(winfsp_ver));
+
+    if (json) {
+        printf("{\"version\":"); print_json_str(ZEROEXT4_VERSION_STRING);
+        printf(",\"libext2fs_version\":"); print_json_str(e2_ver ? e2_ver : "");
+        printf(",\"libext2fs_date\":"); print_json_str(e2_date ? e2_date : "");
+        printf(",\"winfsp\":{\"available\":%s,\"version\":", winfsp_ok ? "true" : "false");
+        print_json_str(winfsp_ver);
+        printf(",\"dll_path\":");
+        print_json_str(winfsp_dll);
+        printf("}}\n");
+        fflush(stdout);
+    } else {
+        printf("ZeroExt4 %s\n", ZEROEXT4_VERSION_STRING);
+        printf("  libext2fs : %s%s%s%s\n",
+               e2_ver ? e2_ver : "unknown",
+               e2_date ? " (" : "", e2_date ? e2_date : "", e2_date ? ")" : "");
+        printf("  WinFsp    : %s", winfsp_ok ? (winfsp_ver[0] ? winfsp_ver : "available") : "not installed");
+        if (winfsp_ok && winfsp_dll[0]) {
+            printf(" (%s)", winfsp_dll);
+        }
+        printf("\n");
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     int uargc = 0;
     char **uargv = NULL;
@@ -2070,7 +2118,10 @@ int main(int argc, char **argv) {
         return 1;
     }
     const char *cmd = argv[1];
-    if (strcmp(cmd, "unmount") == 0 || strcmp(cmd, "umount") == 0) rc = cmd_unmount(argc, argv);
+    if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0 || strcmp(cmd, "-v") == 0) {
+        rc = cmd_version(argc, argv);
+    }
+    else if (strcmp(cmd, "unmount") == 0 || strcmp(cmd, "umount") == 0) rc = cmd_unmount(argc, argv);
     else if (strcmp(cmd, "list") == 0) rc = cmd_list(argc, argv);
     else if (strcmp(cmd, "inspect") == 0) rc = cmd_inspect(argc, argv);
     else if (strcmp(cmd, "fsck-lite") == 0) rc = cmd_fsck_lite(argc, argv);

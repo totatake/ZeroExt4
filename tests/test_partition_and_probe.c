@@ -622,6 +622,177 @@ static int test_fsck_lite_clean_and_corruptions(void) {
     return 0;
 }
 
+static int test_space_calculation_and_rw_feature_gates(void) {
+    char img_path[MAX_PATH];
+    win32_io_config_t io_cfg;
+    ext2_filsys fs = NULL;
+    ext4_probe_result_t probe;
+    ext4_mount_advice_t advice;
+    ext4_mount_config_t mcfg;
+    ext4_vfs_ctx_t *ctx = NULL;
+    ext4_volume_stat_t vstat;
+    uint64_t total_b = 0, free_b = 0;
+    uint32_t orig_incompat, orig_ro_compat;
+
+    /* 1. Direct unit check of ext4_compute_space_from_counts() (overhead, reserved, clamp) */
+    ext4_compute_space_from_counts(4096U, 2048ULL, 1500ULL, 100ULL, 48ULL, &total_b, &free_b);
+    TEST_ASSERT_EQ_INT(2000ULL * 4096ULL, (long long)total_b);
+    TEST_ASSERT_EQ_INT(1400ULL * 4096ULL, (long long)free_b);
+
+    ext4_compute_space_from_counts(4096U, 2048ULL, 2040ULL, 0ULL, 48ULL, &total_b, &free_b);
+    TEST_ASSERT_EQ_INT(2000ULL * 4096ULL, (long long)total_b);
+    TEST_ASSERT_EQ_INT(2000ULL * 4096ULL, (long long)free_b);
+
+    ext4_compute_space_from_counts(4096U, 2048ULL, 50ULL, 100ULL, 0ULL, &total_b, &free_b);
+    TEST_ASSERT_EQ_INT(0LL, (long long)free_b);
+
+    /* 2. Real image: verify probe.total_bytes/free_bytes match ext4_vfs_statfs() */
+    test_make_temp_path(img_path, sizeof(img_path), "space_gates.img");
+    DeleteFileA(img_path);
+    TEST_ASSERT_EQ_INT(0, ext4_vfs_mkfs(img_path, 8ULL * 1024ULL * 1024ULL, "SPACETEST"));
+
+    memset(&io_cfg, 0, sizeof(io_cfg));
+    io_cfg.sector_size = 4096;
+    win32_io_set_next_config(&io_cfg);
+    TEST_ASSERT_EQ_INT(0, ext2fs_open2(img_path, NULL, EXT2_FLAG_RW | EXT2_FLAG_64BITS, 0, 0, win32_io_manager, &fs));
+    ext2fs_r_blocks_count_set(fs->super, 100ULL);
+    fs->super->s_overhead_clusters = 32U;
+    orig_incompat = fs->super->s_feature_incompat;
+    orig_ro_compat = fs->super->s_feature_ro_compat;
+    ext2fs_mark_super_dirty(fs);
+    TEST_ASSERT_EQ_INT(0, ext2fs_close_free(&fs));
+
+    TEST_ASSERT_EQ_INT(0, ext4_probe_partition(img_path, 0, 0, 4096, &probe));
+    memset(&mcfg, 0, sizeof(mcfg));
+    mcfg.source_path = img_path;
+    mcfg.read_only = 1;
+    TEST_ASSERT_EQ_INT(0, ext4_vfs_mount(&mcfg, &ctx));
+    TEST_ASSERT_EQ_INT(0, ext4_vfs_statfs(ctx, &vstat));
+    TEST_ASSERT_EQ_INT((long long)probe.total_bytes, (long long)vstat.total_bytes);
+    TEST_ASSERT_EQ_INT((long long)probe.free_bytes, (long long)vstat.free_bytes);
+    TEST_ASSERT(vstat.free_bytes <= vstat.total_bytes);
+    TEST_ASSERT_EQ_INT(0, ext4_vfs_unmount(ctx));
+    ctx = NULL;
+
+    /* 3. Unverified ro_compat & incompat features (passed by upstream *_SUPP) must block RW */
+    {
+        static const uint32_t rw_blocked_ro_compat[] = {
+            EXT4_FEATURE_RO_COMPAT_BIGALLOC,
+            EXT4_FEATURE_RO_COMPAT_QUOTA,
+            EXT4_FEATURE_RO_COMPAT_PROJECT,
+            EXT4_FEATURE_RO_COMPAT_ORPHAN_PRESENT,
+        };
+        static const uint32_t rw_blocked_incompat[] = {
+            EXT4_FEATURE_INCOMPAT_CASEFOLD,
+            EXT4_FEATURE_INCOMPAT_EA_INODE,
+            EXT4_FEATURE_INCOMPAT_LARGEDIR,
+        };
+
+        for (size_t i = 0; i < _countof(rw_blocked_ro_compat); i++) {
+            win32_io_set_next_config(&io_cfg);
+            TEST_ASSERT_EQ_INT(0, ext2fs_open2(img_path, NULL,
+                                               EXT2_FLAG_RW | EXT2_FLAG_64BITS | EXT2_FLAG_IGNORE_CSUM_ERRORS,
+                                               0, 0, win32_io_manager, &fs));
+            fs->super->s_feature_incompat = orig_incompat;
+            fs->super->s_feature_ro_compat = orig_ro_compat | rw_blocked_ro_compat[i];
+            ext2fs_mark_super_dirty(fs);
+            TEST_ASSERT_EQ_INT(0, ext2fs_close_free(&fs));
+
+            TEST_ASSERT_EQ_INT(0, ext4_probe_partition(img_path, 0, 0, 4096, &probe));
+            TEST_ASSERT(ext4_probe_rw_unsupported_ro_compat(&probe) != 0);
+            ext4_evaluate_mount_advice(&probe, &advice);
+            TEST_ASSERT_EQ_INT(1, advice.read_only_allowed);
+            TEST_ASSERT_EQ_INT(0, advice.read_write_allowed);
+            if (rw_blocked_ro_compat[i] == EXT4_FEATURE_RO_COMPAT_BIGALLOC) {
+                TEST_ASSERT(strstr(advice.ro_reason, "bigalloc") != NULL);
+            }
+
+            mcfg.read_only = 0;
+            mcfg.ignore_csum_errors = 0;
+            TEST_ASSERT_EQ_INT(-ENOTSUP, ext4_vfs_mount(&mcfg, &ctx));
+            TEST_ASSERT(ctx == NULL);
+        }
+
+        /* Verify QUOTA can still mount safely Read-Only */
+        win32_io_set_next_config(&io_cfg);
+        TEST_ASSERT_EQ_INT(0, ext2fs_open2(img_path, NULL,
+                                           EXT2_FLAG_RW | EXT2_FLAG_64BITS | EXT2_FLAG_IGNORE_CSUM_ERRORS,
+                                           0, 0, win32_io_manager, &fs));
+        fs->super->s_feature_incompat = orig_incompat;
+        fs->super->s_feature_ro_compat = orig_ro_compat | EXT4_FEATURE_RO_COMPAT_QUOTA;
+        ext2fs_mark_super_dirty(fs);
+        TEST_ASSERT_EQ_INT(0, ext2fs_close_free(&fs));
+
+        mcfg.read_only = 1;
+        mcfg.ignore_csum_errors = 1;
+        TEST_ASSERT_EQ_INT(0, ext4_vfs_mount(&mcfg, &ctx));
+        TEST_ASSERT_EQ_INT(0, ext4_vfs_unmount(ctx));
+        ctx = NULL;
+        mcfg.ignore_csum_errors = 0;
+
+        for (size_t i = 0; i < _countof(rw_blocked_incompat); i++) {
+            win32_io_set_next_config(&io_cfg);
+            TEST_ASSERT_EQ_INT(0, ext2fs_open2(img_path, NULL,
+                                               EXT2_FLAG_RW | EXT2_FLAG_64BITS | EXT2_FLAG_IGNORE_CSUM_ERRORS,
+                                               0, 0, win32_io_manager, &fs));
+            fs->super->s_feature_ro_compat = orig_ro_compat;
+            fs->super->s_feature_incompat = orig_incompat | rw_blocked_incompat[i];
+            ext2fs_mark_super_dirty(fs);
+            TEST_ASSERT_EQ_INT(0, ext2fs_close_free(&fs));
+
+            TEST_ASSERT_EQ_INT(0, ext4_probe_partition(img_path, 0, 0, 4096, &probe));
+            TEST_ASSERT(ext4_probe_rw_unsupported_incompat(&probe) != 0);
+            ext4_evaluate_mount_advice(&probe, &advice);
+            TEST_ASSERT_EQ_INT(1, advice.read_only_allowed);
+            TEST_ASSERT_EQ_INT(0, advice.read_write_allowed);
+
+            mcfg.read_only = 0;
+            TEST_ASSERT_EQ_INT(-ENOTSUP, ext4_vfs_mount(&mcfg, &ctx));
+            TEST_ASSERT(ctx == NULL);
+        }
+
+        /* 4. MMP (EXT4_FEATURE_INCOMPAT_MMP): explicit reason and -ENOTSUP in both RO and RW.
+         * libext2fs rejects writing MMP during ext2fs_close_free without live MMP setup,
+         * so clear METADATA_CSUM cleanly first and patch s_feature_incompat in raw superblock. */
+        win32_io_set_next_config(&io_cfg);
+        TEST_ASSERT_EQ_INT(0, ext2fs_open2(img_path, NULL,
+                                           EXT2_FLAG_RW | EXT2_FLAG_64BITS | EXT2_FLAG_IGNORE_CSUM_ERRORS,
+                                           0, 0, win32_io_manager, &fs));
+        fs->super->s_feature_ro_compat = orig_ro_compat & ~EXT4_FEATURE_RO_COMPAT_METADATA_CSUM;
+        fs->super->s_feature_incompat = orig_incompat;
+        ext2fs_mark_super_dirty(fs);
+        TEST_ASSERT_EQ_INT(0, ext2fs_close_free(&fs));
+
+        {
+            HANDLE hImg = CreateFileA(img_path, GENERIC_READ | GENERIC_WRITE,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            uint8_t le_val[4];
+            DWORD written = 0;
+            LONG off = (LONG)(1024U + offsetof(struct ext2_super_block, s_feature_incompat));
+            TEST_ASSERT(hImg != INVALID_HANDLE_VALUE);
+            write_le32(le_val, orig_incompat | EXT4_FEATURE_INCOMPAT_MMP);
+            TEST_ASSERT(SetFilePointer(hImg, off, NULL, FILE_BEGIN) == (DWORD)off);
+            TEST_ASSERT(WriteFile(hImg, le_val, 4, &written, NULL) && written == 4);
+            CloseHandle(hImg);
+        }
+
+        TEST_ASSERT_EQ_INT(0, ext4_probe_partition(img_path, 0, 0, 4096, &probe));
+        ext4_evaluate_mount_advice(&probe, &advice);
+        TEST_ASSERT_EQ_INT(0, advice.read_only_allowed);
+        TEST_ASSERT_EQ_INT(0, advice.read_write_allowed);
+        TEST_ASSERT(strstr(advice.ro_reason, "MMP") != NULL);
+
+        mcfg.read_only = 1;
+        TEST_ASSERT_EQ_INT(-ENOTSUP, ext4_vfs_mount(&mcfg, &ctx));
+        mcfg.read_only = 0;
+        TEST_ASSERT_EQ_INT(-ENOTSUP, ext4_vfs_mount(&mcfg, &ctx));
+    }
+
+    DeleteFileA(img_path);
+    return 0;
+}
+
 int run_suite_partition_and_probe(void) {
     int suite_failures = 0;
     RUN_TEST(test_gpt_disk_and_embedded_ext4);
@@ -630,5 +801,6 @@ int run_suite_partition_and_probe(void) {
     RUN_TEST(test_probe_extended_diagnostics_and_mount_advice);
     RUN_TEST(test_unsupported_feature_detection_and_ignore_csum);
     RUN_TEST(test_fsck_lite_clean_and_corruptions);
+    RUN_TEST(test_space_calculation_and_rw_feature_gates);
     return suite_failures;
 }

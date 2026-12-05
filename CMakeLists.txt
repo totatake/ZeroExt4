@@ -3,7 +3,18 @@ if(POLICY CMP0141)
     cmake_policy(SET CMP0141 NEW)
 endif()
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "Embedded")
-project(ZeroExt4 C)
+project(ZeroExt4 VERSION 0.13.1 LANGUAGES C)
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/common/zeroext4_version.h.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/zeroext4_version.h"
+    @ONLY
+)
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/zeroext4.rc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/zeroext4.rc"
+    @ONLY
+)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -208,7 +219,10 @@ endif()
 target_link_libraries(zeroext4_core PUBLIC ext2fs advapi32 shell32 user32 version)
 
 # CLI executable: zeroext4.exe
-add_executable(zeroext4 src/cli/main.c)
+add_executable(zeroext4
+    src/cli/main.c
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/zeroext4.rc"
+)
 target_link_libraries(zeroext4 PRIVATE zeroext4_core ext2fs dbghelp)
 # Map file: resolve crash offsets reported by the crash filter (module+0xNNN) to functions
 target_link_options(zeroext4 PRIVATE /MAP)

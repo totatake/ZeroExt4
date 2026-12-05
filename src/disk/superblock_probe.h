@@ -68,6 +68,13 @@ typedef struct ext4_mount_advice {
 } ext4_mount_advice_t;
 
 int ext4_probe_superblock_buffer(const uint8_t *sb_1024, ext4_probe_result_t *out);
+void ext4_compute_space_from_counts(uint32_t block_size,
+                                    uint64_t blocks_count,
+                                    uint64_t free_blocks_count,
+                                    uint64_t reserved_blocks_count,
+                                    uint64_t overhead_blocks,
+                                    uint64_t *out_total_bytes,
+                                    uint64_t *out_free_bytes);
 int ext4_probe_partition(const char *path_utf8, uint64_t offset_bytes, uint64_t size_bytes,
                          uint32_t sector_size, ext4_probe_result_t *out);
 const char *ext4_fs_kind_name(ext4_fs_kind_t kind);
@@ -77,6 +84,8 @@ size_t ext4_feature_compat_names(uint32_t mask, const char **out_names, size_t m
 size_t ext4_feature_incompat_names(uint32_t mask, const char **out_names, size_t max_names);
 size_t ext4_feature_ro_compat_names(uint32_t mask, const char **out_names, size_t max_names);
 int ext4_probe_has_external_journal(const ext4_probe_result_t *probe);
+uint32_t ext4_probe_rw_unsupported_incompat(const ext4_probe_result_t *probe);
+uint32_t ext4_probe_rw_unsupported_ro_compat(const ext4_probe_result_t *probe);
 void ext4_evaluate_mount_advice(const ext4_probe_result_t *probe, ext4_mount_advice_t *out);
 
 #ifdef __cplusplus

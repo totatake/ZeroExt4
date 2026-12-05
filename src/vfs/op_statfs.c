@@ -1,5 +1,6 @@
 #include "ext4_vfs.h"
 #include "../common/ext4_errno.h"
+#include "../disk/superblock_probe.h"
 #include "../overlay/overlay_vfs.h"
 #include "../trace/perfetto_trace.h"
 #include <errno.h>
@@ -7,6 +8,8 @@
 
 int ext4_vfs_lower_statfs(ext4_vfs_ctx_t *ctx, ext4_volume_stat_t *out_vol) {
     uint64_t blk_sz;
+    uint64_t overhead_blocks = 0;
+    uint64_t cluster_ratio = 1ULL;
     uint32_t serial = 0;
     ztrace_lock_guard_t lg;
 
@@ -16,8 +19,18 @@ int ext4_vfs_lower_statfs(ext4_vfs_ctx_t *ctx, ext4_volume_stat_t *out_vol) {
     lg = ztrace_srw_acquire_shared(&ctx->rwlock, "ctx->rwlock wait (S)", "ctx->rwlock hold (S)");
     blk_sz = ctx->fs->blocksize;
     out_vol->block_size = (uint32_t)blk_sz;
-    out_vol->total_bytes = ext2fs_blocks_count(ctx->fs->super) * blk_sz;
-    out_vol->free_bytes = ext2fs_free_blocks_count(ctx->fs->super) * blk_sz;
+    if ((ctx->fs->super->s_feature_ro_compat & EXT4_FEATURE_RO_COMPAT_BIGALLOC) &&
+        ctx->fs->super->s_log_cluster_size <= 20U) {
+        cluster_ratio = 1ULL << ctx->fs->super->s_log_cluster_size;
+    }
+    overhead_blocks = (uint64_t)ctx->fs->super->s_overhead_clusters * cluster_ratio;
+    ext4_compute_space_from_counts((uint32_t)blk_sz,
+                                   ext2fs_blocks_count(ctx->fs->super),
+                                   ext2fs_free_blocks_count(ctx->fs->super),
+                                   ext2fs_r_blocks_count(ctx->fs->super),
+                                   overhead_blocks,
+                                   &out_vol->total_bytes,
+                                   &out_vol->free_bytes);
     out_vol->read_only = ctx->read_only;
 
     memcpy(&serial, ctx->fs->super->s_uuid, sizeof(serial));

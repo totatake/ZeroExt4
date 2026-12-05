@@ -26,6 +26,27 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Verify release tag matches project versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $tagVer = $tag.TrimStart('v')
+          $cmake = Get-Content ".\CMakeLists.txt" -Raw
+          if ($cmake -notmatch 'project\(ZeroExt4\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)') {
+              throw "Could not parse ZeroExt4 VERSION from CMakeLists.txt"
+          }
+          $cmakeVer = $matches[1]
+          $csproj = Get-Content ".\gui\ZeroExt4.Gui\ZeroExt4.Gui.csproj" -Raw
+          if ($csproj -notmatch '<Version>([^<]+)</Version>') {
+              throw "Could not parse <Version> from ZeroExt4.Gui.csproj"
+          }
+          $guiVer = $matches[1].Trim()
+          if ($cmakeVer -ne $tagVer -or $guiVer -ne $tagVer) {
+              throw "Version mismatch: tag=$tagVer CMakeLists=$cmakeVer ZeroExt4.Gui.csproj=$guiVer"
+          }
+          Write-Host "Verified release tag $tag matches CMake ($cmakeVer) and GUI ($guiVer)"
+
       - name: Build and test (Release + CTest + ZeroExt4Gui)
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File .\scripts\build_and_test.ps1

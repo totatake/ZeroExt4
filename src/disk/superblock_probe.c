@@ -5,6 +5,27 @@
 #include <stdio.h>
 #include <string.h>
 
+#define EXT4_FEATURE_RO_COMPAT_BTREE_DIR_LEGACY 0x0004U
+
+#define ZEROEXT4_RW_VERIFIED_INCOMPAT_MASK          \
+    ((uint32_t)(EXT2_FEATURE_INCOMPAT_FILETYPE |    \
+                EXT3_FEATURE_INCOMPAT_RECOVER |     \
+                EXT2_FEATURE_INCOMPAT_META_BG |     \
+                EXT3_FEATURE_INCOMPAT_EXTENTS |     \
+                EXT4_FEATURE_INCOMPAT_FLEX_BG |     \
+                EXT4_FEATURE_INCOMPAT_64BIT |       \
+                EXT4_FEATURE_INCOMPAT_INLINE_DATA | \
+                EXT4_FEATURE_INCOMPAT_CSUM_SEED))
+
+#define ZEROEXT4_RW_VERIFIED_RO_COMPAT_MASK           \
+    ((uint32_t)(EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER | \
+                EXT2_FEATURE_RO_COMPAT_LARGE_FILE |   \
+                EXT4_FEATURE_RO_COMPAT_HUGE_FILE |    \
+                EXT4_FEATURE_RO_COMPAT_GDT_CSUM |     \
+                EXT4_FEATURE_RO_COMPAT_DIR_NLINK |    \
+                EXT4_FEATURE_RO_COMPAT_EXTRA_ISIZE |  \
+                EXT4_FEATURE_RO_COMPAT_METADATA_CSUM))
+
 static uint32_t read_be32(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
@@ -28,6 +49,33 @@ static void format_uuid(const uint8_t u[16], char out[37]) {
              u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
 }
 
+void ext4_compute_space_from_counts(uint32_t block_size,
+                                    uint64_t blocks_count,
+                                    uint64_t free_blocks_count,
+                                    uint64_t reserved_blocks_count,
+                                    uint64_t overhead_blocks,
+                                    uint64_t *out_total_bytes,
+                                    uint64_t *out_free_bytes) {
+    uint64_t eff_total = (overhead_blocks < blocks_count) ? (blocks_count - overhead_blocks) : blocks_count;
+    uint64_t avail = (free_blocks_count > reserved_blocks_count)
+                         ? (free_blocks_count - reserved_blocks_count)
+                         : 0ULL;
+    if (avail > eff_total) {
+        avail = eff_total;
+    }
+    if (out_total_bytes) *out_total_bytes = eff_total * (uint64_t)block_size;
+    if (out_free_bytes)  *out_free_bytes  = avail * (uint64_t)block_size;
+}
+
+static uint64_t compute_sb_overhead_blocks(const struct ext2_super_block *sb) {
+    uint64_t cluster_ratio = 1ULL;
+    if (!sb) return 0ULL;
+    if ((sb->s_feature_ro_compat & EXT4_FEATURE_RO_COMPAT_BIGALLOC) && sb->s_log_cluster_size <= 20U) {
+        cluster_ratio = 1ULL << sb->s_log_cluster_size;
+    }
+    return (uint64_t)sb->s_overhead_clusters * cluster_ratio;
+}
+
 int ext4_probe_superblock_buffer(const uint8_t *sb_1024, ext4_probe_result_t *out) {
     struct ext2_super_block sb_val;
     struct ext2_super_block *sb = &sb_val;
@@ -45,8 +93,13 @@ int ext4_probe_superblock_buffer(const uint8_t *sb_1024, ext4_probe_result_t *ou
     out->block_size = EXT2_BLOCK_SIZE(sb);
     out->inode_size = EXT2_INODE_SIZE(sb);
     out->blocks_count = ext2fs_blocks_count(sb);
-    out->total_bytes = out->blocks_count * out->block_size;
-    out->free_bytes = ext2fs_free_blocks_count(sb) * out->block_size;
+    ext4_compute_space_from_counts(out->block_size,
+                                   out->blocks_count,
+                                   ext2fs_free_blocks_count(sb),
+                                   ext2fs_r_blocks_count(sb),
+                                   compute_sb_overhead_blocks(sb),
+                                   &out->total_bytes,
+                                   &out->free_bytes);
     out->feature_compat = sb->s_feature_compat;
     out->feature_incompat = sb->s_feature_incompat;
     out->feature_ro_compat = sb->s_feature_ro_compat;
@@ -76,7 +129,8 @@ int ext4_probe_superblock_buffer(const uint8_t *sb_1024, ext4_probe_result_t *ou
                                    EXT4_FEATURE_INCOMPAT_CSUM_SEED | EXT4_FEATURE_INCOMPAT_LARGEDIR |
                                    EXT4_FEATURE_INCOMPAT_INLINE_DATA | EXT4_FEATURE_INCOMPAT_ENCRYPT |
                                    EXT4_FEATURE_INCOMPAT_CASEFOLD | EXT4_FEATURE_INCOMPAT_MMP)) != 0 ||
-        (sb->s_feature_ro_compat & ~(EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER | EXT2_FEATURE_RO_COMPAT_LARGE_FILE | 0x0004U /* legacy BTREE_DIR */)) != 0) {
+        (sb->s_feature_ro_compat & ~(EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER | EXT2_FEATURE_RO_COMPAT_LARGE_FILE |
+                                     EXT4_FEATURE_RO_COMPAT_BTREE_DIR_LEGACY)) != 0) {
         out->fs_kind = EXT4_FS_EXT4;
     } else if (sb->s_feature_compat & EXT3_FEATURE_COMPAT_HAS_JOURNAL) {
         out->fs_kind = EXT4_FS_EXT3;
@@ -247,9 +301,9 @@ size_t ext4_feature_incompat_names(uint32_t mask, const char **out_names, size_t
 
 size_t ext4_feature_ro_compat_names(uint32_t mask, const char **out_names, size_t max_names) {
     static const ext4_feature_bit_desc_t kRoCompat[] = {
-        { EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER,   "sparse_super" },
-        { EXT2_FEATURE_RO_COMPAT_LARGE_FILE,     "large_file" },
-        { 0x0004U,                               "btree_dir" },
+        { EXT2_FEATURE_RO_COMPAT_SPARSE_SUPER,     "sparse_super" },
+        { EXT2_FEATURE_RO_COMPAT_LARGE_FILE,       "large_file" },
+        { EXT4_FEATURE_RO_COMPAT_BTREE_DIR_LEGACY, "btree_dir" },
         { EXT4_FEATURE_RO_COMPAT_HUGE_FILE,      "huge_file" },
         { EXT4_FEATURE_RO_COMPAT_GDT_CSUM,       "gdt_csum" },
         { EXT4_FEATURE_RO_COMPAT_DIR_NLINK,      "dir_nlink" },
@@ -275,6 +329,16 @@ int ext4_probe_has_external_journal(const ext4_probe_result_t *probe) {
             probe->journal_dev != 0) ? 1 : 0;
 }
 
+uint32_t ext4_probe_rw_unsupported_incompat(const ext4_probe_result_t *probe) {
+    if (!probe) return 0;
+    return probe->feature_incompat & ~ZEROEXT4_RW_VERIFIED_INCOMPAT_MASK;
+}
+
+uint32_t ext4_probe_rw_unsupported_ro_compat(const ext4_probe_result_t *probe) {
+    if (!probe) return 0;
+    return probe->feature_ro_compat & ~ZEROEXT4_RW_VERIFIED_RO_COMPAT_MASK;
+}
+
 void ext4_evaluate_mount_advice(const ext4_probe_result_t *probe, ext4_mount_advice_t *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
@@ -291,6 +355,15 @@ void ext4_evaluate_mount_advice(const ext4_probe_result_t *probe, ext4_mount_adv
         strcpy_s(out->ro_reason, sizeof(out->ro_reason), "External JBD2 journal device cannot be mounted as a filesystem.");
         strcpy_s(out->overlay_reason, sizeof(out->overlay_reason), "External JBD2 journal device cannot be mounted as a filesystem.");
         strcpy_s(out->rw_reason, sizeof(out->rw_reason), "External JBD2 journal device cannot be mounted as a filesystem.");
+        return;
+    }
+
+    if (probe->feature_incompat & EXT4_FEATURE_INCOMPAT_MMP) {
+        const char *mmp_msg = "Multi-Mount Protection (MMP) is enabled; unmount on Linux before accessing from Windows.";
+        strcpy_s(out->recommended_mode, sizeof(out->recommended_mode), "none");
+        strcpy_s(out->ro_reason, sizeof(out->ro_reason), mmp_msg);
+        strcpy_s(out->overlay_reason, sizeof(out->overlay_reason), mmp_msg);
+        strcpy_s(out->rw_reason, sizeof(out->rw_reason), mmp_msg);
         return;
     }
 
@@ -331,6 +404,11 @@ void ext4_evaluate_mount_advice(const ext4_probe_result_t *probe, ext4_mount_adv
                  "Allowed Read-Only, but external journal (s_journal_dev) cannot be inspected/replayed on Windows.");
         strcpy_s(out->overlay_reason, sizeof(out->overlay_reason),
                  "Lower keeps ext4 RO; external journal (s_journal_dev) is ignored while changes go to upperdir.");
+    } else if (probe->feature_ro_compat & EXT4_FEATURE_RO_COMPAT_BIGALLOC) {
+        strcpy_s(out->ro_reason, sizeof(out->ro_reason),
+                 "Allowed Read-Only with caution (bigalloc cluster allocation; RW is blocked).");
+        strcpy_s(out->overlay_reason, sizeof(out->overlay_reason),
+                 "Keeps lower ext4 strictly Read-Only (bigalloc); writes go to an NTFS upperdir.");
     } else if (probe->feature_ro_compat & EXT4_FEATURE_RO_COMPAT_VERITY) {
         strcpy_s(out->ro_reason, sizeof(out->ro_reason),
                  "Allowed Read-Only with Direct Extent I/O (fs-verity Merkle verification is not enforced).");
@@ -359,6 +437,11 @@ void ext4_evaluate_mount_advice(const ext4_probe_result_t *probe, ext4_mount_adv
         out->read_write_allowed = 0;
         strcpy_s(out->rw_reason, sizeof(out->rw_reason),
                  "fscrypt encryption (encrypt) is enabled; direct Read-Write is blocked for safety.");
+    } else if (probe->feature_ro_compat & EXT4_FEATURE_RO_COMPAT_BIGALLOC) {
+        strcpy_s(out->ro_reason, sizeof(out->ro_reason),
+                 "Allowed Read-Only with caution (bigalloc cluster allocation; RW is blocked).");
+        strcpy_s(out->overlay_reason, sizeof(out->overlay_reason),
+                 "Keeps lower ext4 strictly Read-Only (bigalloc); writes go to an NTFS upperdir.");
     } else if (probe->feature_ro_compat & EXT4_FEATURE_RO_COMPAT_VERITY) {
         out->read_write_allowed = 0;
         strcpy_s(out->rw_reason, sizeof(out->rw_reason),
@@ -371,11 +454,18 @@ void ext4_evaluate_mount_advice(const ext4_probe_result_t *probe, ext4_mount_adv
         out->read_write_allowed = 0;
         strcpy_s(out->rw_reason, sizeof(out->rw_reason),
                  "Shared blocks feature is enabled; direct Read-Write is blocked.");
-    } else if (probe->unsupported_ro_compat != 0) {
+    } else if (probe->unsupported_ro_compat != 0 || ext4_probe_rw_unsupported_ro_compat(probe) != 0) {
+        uint32_t blocked = probe->unsupported_ro_compat | ext4_probe_rw_unsupported_ro_compat(probe);
         out->read_write_allowed = 0;
         snprintf(out->rw_reason, sizeof(out->rw_reason),
-                 "Unsupported ro_compat feature bits 0x%08X; direct Read-Write is blocked.",
-                 probe->unsupported_ro_compat);
+                 "Unverified/unsupported ro_compat features (0x%08X, e.g. bigalloc/quota/project/orphan_present); direct Read-Write is blocked.",
+                 blocked);
+    } else if (ext4_probe_rw_unsupported_incompat(probe) != 0) {
+        uint32_t blocked = ext4_probe_rw_unsupported_incompat(probe);
+        out->read_write_allowed = 0;
+        snprintf(out->rw_reason, sizeof(out->rw_reason),
+                 "Unverified/unsupported incompat features (0x%08X, e.g. casefold/ea_inode/largedir); direct Read-Write is blocked.",
+                 blocked);
     } else {
         out->read_write_allowed = 1;
         strcpy_s(out->rw_reason, sizeof(out->rw_reason),

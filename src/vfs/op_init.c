@@ -586,6 +586,12 @@ int ext4_vfs_mount(const ext4_mount_config_t *cfg, ext4_vfs_ctx_t **out_ctx) {
                  cfg->source_path);
         return -ENOTSUP;
     }
+    if (probe.feature_incompat & EXT4_FEATURE_INCOMPAT_MMP) {
+        ext4_log(EXT4_LOG_ERROR,
+                 "Multi-Mount Protection (MMP) is enabled on '%s'; unmount on Linux before accessing from Windows.",
+                 cfg->source_path);
+        return -ENOTSUP;
+    }
     if (probe.unsupported_incompat != 0) {
         ext4_log(EXT4_LOG_ERROR,
                  "Unsupported ext4 incompat features (0x%08X) on '%s'. Cannot mount safely.",
@@ -662,8 +668,20 @@ int ext4_vfs_mount(const ext4_mount_config_t *cfg, ext4_vfs_ctx_t **out_ctx) {
         }
         if (probe.feature_ro_compat & EXT4_FEATURE_RO_COMPAT_SHARED_BLOCKS) {
             ext4_log(EXT4_LOG_ERROR,
-                     "Volume '%s' uses shared_blocks; Read-Write (--rw) is blocked.",
+                     "Volume '%s' uses shared_blocks; Read-Write is blocked.",
                      cfg->source_path);
+            return -ENOTSUP;
+        }
+        if (ext4_probe_rw_unsupported_incompat(&probe) != 0) {
+            ext4_log(EXT4_LOG_ERROR,
+                     "Unverified ext4 incompat features (0x%08X) on '%s'; Read-Write is blocked. Use Read-Only or Overlay.",
+                     ext4_probe_rw_unsupported_incompat(&probe), cfg->source_path);
+            return -ENOTSUP;
+        }
+        if (ext4_probe_rw_unsupported_ro_compat(&probe) != 0) {
+            ext4_log(EXT4_LOG_ERROR,
+                     "Unverified ext4 ro_compat features (0x%08X, e.g. bigalloc/quota/project/orphan_present) on '%s'; Read-Write is blocked. Use Read-Only or Overlay.",
+                     ext4_probe_rw_unsupported_ro_compat(&probe), cfg->source_path);
             return -ENOTSUP;
         }
     } else {
@@ -675,6 +693,11 @@ int ext4_vfs_mount(const ext4_mount_config_t *cfg, ext4_vfs_ctx_t **out_ctx) {
         if (probe.feature_ro_compat & EXT4_FEATURE_RO_COMPAT_VERITY) {
             ext4_log(EXT4_LOG_WARN,
                      "Volume '%s' uses fs-verity: Read-Only mount does not verify fs-verity Merkle digests.",
+                     cfg->source_path);
+        }
+        if (probe.feature_ro_compat & EXT4_FEATURE_RO_COMPAT_BIGALLOC) {
+            ext4_log(EXT4_LOG_WARN,
+                     "Volume '%s' uses bigalloc (cluster allocation): Read-Only/Overlay only; RW is blocked.",
                      cfg->source_path);
         }
         if (ext4_probe_has_external_journal(&probe)) {
