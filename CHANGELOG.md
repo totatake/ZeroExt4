@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-06
+
+### Changed
+- Bumped unified CLI/GUI version metadata to `v0.13.2` (`CMakeLists.txt`, `gui/ZeroExt4.Gui/ZeroExt4.Gui.csproj`) and updated `test_cli_version_command` (`tests/test_cli_options.c`) to assert `ZEROEXT4_VERSION_STRING` dynamically.
+
+### Documentation
+- Synchronized `CHANGELOG.md`, `README.md`, `README.ja.md`, `AGENTS.md`, `docs/README.md`, `docs/roadmap.md`, `docs/requirements.md`, `docs/testing.md`, `docs/guides/usage.md`, `docs/guides/development.md`, `docs/design/detailed-design.md`, and `.github/ISSUE_TEMPLATE/bug_report.md` with all `v0.13.0`–`v0.13.2` features, the 6-mode mount options, GUI live telemetry, the default `ZeroExt4` volume label, and Phase 3.5 hardening changes.
+
+## [0.13.1] - 2026-12-05
+
+### Added
+- Added `zeroext4 version [--json]` / `--version` / `-v` commands and version reporting inside `zeroext4 doctor` (`src/cli/main.c`), unified version metadata via `CMakeLists.txt` (`VERSION`), `src/common/zeroext4_version.h.in`, `src/cli/zeroext4.rc.in`, and `gui/ZeroExt4.Gui/ZeroExt4.Gui.csproj`, and release tag vs. project version validation in `.github/workflows/release.yml`.
+- Added live read/write throughput time-series sparklines, cumulative write telemetry (`Total Written`), deduplicated header unmount actions, and an embedded multi-resolution `ZE` app/taskbar icon in `ZeroExt4Gui.exe` (with `ActiveMountTelemetry_DeduplicationAndIcon`, expanding GUI automated tests to 13).
+- Added Phase 3.5 CTest coverage (`test_space_calculation_and_rw_feature_gates`, `test_cli_version_command`, and Overlay `statfs` `free_bytes <= total_bytes` assertions; 7 suites / 62 CTest functions total).
+
+### Changed
+- Defaulted unnamed ext4 volumes (empty `s_volume_name`) to volume label `ZeroExt4` instead of `ext4` (`src/driver/winfsp_driver.c`).
+- Hardened Read-Write mount feature gates with ZeroExt4-verified masks (`src/disk/superblock_probe.c`, `src/vfs/op_init.c`) blocking unverified `bigalloc`, `quota`, `project`, `orphan_present`, `casefold`, `ea_inode`, and `largedir` on RW (`-ENOTSUP`) while preserving dirty-journal recovery policies (`EXT3_FEATURE_INCOMPAT_RECOVER` -> `-EROFS` / `--ro-fallback` / `--force-dirty`), added explicit MMP (`EXT4_FEATURE_INCOMPAT_MMP`) diagnostics, and replaced magic `0x0004U` with `EXT4_FEATURE_RO_COMPAT_BTREE_DIR_LEGACY`.
+
+### Fixed
+- Unified `total_bytes` / `free_bytes` space accounting (`ext4_compute_space_from_counts()`) across `src/disk/superblock_probe.c` (`inspect`) and `src/vfs/op_statfs.c` (`statfs`) including `s_r_blocks_count` and `s_overhead_clusters` without double-subtracting journal blocks, and fixed `overlay_vfs_statfs()` (`src/overlay/overlay_vfs.c`) so `total_bytes = lower_used + avail` and `0 <= free_bytes <= total_bytes`.
+- Moved `cmd_cat` 64 KB buffer in `src/cli/main.c` to the heap to eliminate MSVC `/analyze` `C6262`.
+
 ## [0.13.0] - 2026-12-02
 
 ### Changed
@@ -209,7 +232,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Implemented lockless Direct Extent I/O engine (`src/extent/`, enabled by default for Read-Only and `--overlay`), non-destructive NTFS Overlay VFS (`--overlay` with `.wh.__ext4_lower_id` lower-volume guard), Dirty Journal safety protection, and `UmFileContextIsUserContext2 = 1` per-open handle context tracking.
 - Added Direct I/O benchmark tool (`tests/bench_direct_io.c`) and same-SSD NTFS / ZeroExt4 / WSL2 comparison suite (`scripts/bench_compare_ssd.ps1`).
 
-[Unreleased]: https://github.com/totatake/ZeroExt4/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/totatake/ZeroExt4/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/totatake/ZeroExt4/compare/v0.13.1...v0.13.2
+[0.13.1]: https://github.com/totatake/ZeroExt4/compare/v0.13.0...v0.13.1
+[0.13.0]: https://github.com/totatake/ZeroExt4/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/totatake/ZeroExt4/compare/v0.11.2...v0.12.0
 [0.11.2]: https://github.com/totatake/ZeroExt4/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/totatake/ZeroExt4/compare/v0.11.0...v0.11.1

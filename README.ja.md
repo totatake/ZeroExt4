@@ -10,11 +10,11 @@ Windows 11 / 10 向けの **`libext2fs` (`e2fsprogs`) + `WinFsp`** ベース高�
 
 - **Warm 読取**: 最大 **`10.8 GB/s`** / **`261K IOPS`** — **WSL2 (`\\wsl.localhost`) 比 `53x〜72x`**・**Native NTFS 同等以上（`1.05x〜1.10x`）**
 - **Cold 実 SSD 直読**: **`1,514 MB/s`** — **上流 `libext2fs` 標準経路比 `19.3x`**・**WSL2 9P 比 `9.7x`**（WSL2 Linux カーネル直接読込 `1,510 MB/s` と同等）
-- **安全性**: ユーザー空間動作で **BSOD リスクゼロ**、さらに `--overlay` で ext4 を 1 バイトも書き換えず非破壊利用可能
+- **安全性**: ユーザー空間動作で **BSOD リスクゼロ**、さらに Overlay モード（`--overlay-fast` / `--overlay-std`）で ext4 を 1 バイトも書き換えず非破壊利用可能
 
 | 方式 | マウント形態 | Warm 読取 (`1MB` / `4KB Rnd`) | Cold 実 SSD (`1MB`) | 現代 ext4 対応 | BSOD リスク | 非破壊書込 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`ZeroExt4` (既定 RO / RO Fast I/O)** | **◎ (`L:` 等)** | **`10,795` / `1,020 MB/s`**<br><sub>(`Native NTFS` 比 `1.05x〜1.10x`)</sub> | **`1,514 MB/s`** | **◎ (`libext2fs`)** | **ゼロ** | **◎ (`--overlay`)** |
+| **`ZeroExt4` (既定 RO / RO Fast I/O)** | **◎ (`L:` 等)** | **`10,795` / `1,020 MB/s`**<br><sub>(`Native NTFS` 比 `1.05x〜1.10x`)</sub> | **`1,514 MB/s`** | **◎ (`libext2fs`)** | **ゼロ** | **◎ (`--overlay-fast` / `--overlay-std`)** |
 | **WSL2 (`wsl --mount` + 9P)** | △ (`\\wsl.localhost`) | `205` / `16.3 MB/s`<br><sub>(`ZeroExt4` 比 `1/53〜1/72`)</sub> | `157 MB/s` | ◎ | 低（VM 要） | × |
 | **旧来のカーネル FSD (`Ext2Fsd` 等)** | ◎ | 高速 | 高速 | △〜× | **高** | × |
 | **商用ドライバ / 読取ビューア** | ◎ / × | 高速 / 複製要 | 高速 / 複製要 | ◎ / ○ | 中 / ゼロ | × |
@@ -28,10 +28,10 @@ Windows 11 / 10 向けの **`libext2fs` (`e2fsprogs`) + `WinFsp`** ベース高�
 
 ## 主なユースケース
 
-- **デュアルブートでの巨大 AI モデル共有**: Linux 側 ext4 に配置した 10〜100 GB 級の GGUF / Safetensors を Windows 側の LM Studio / `llama.cpp` / ComfyUI から複製なしで高速 `mmap` 読込（`--overlay` で設定・キャッシュ書込も Linux 側を汚さず分離）。
+- **デュアルブートでの巨大 AI モデル共有**: Linux 側 ext4 に配置した 10〜100 GB 級の GGUF / Safetensors を Windows 側の LM Studio / `llama.cpp` / ComfyUI から複製なしで高速 `mmap` 読込（`--overlay-fast` で設定・キャッシュ書込も Linux 側を汚さず分離）。
 - **ML データセット / 動画・3D アセット共有**: 大量ファイルを含むフォルダも 16 シャード正/負 Dentry キャッシュと `FspGetDirInfoByName` により軽快に走査・共有。
 - **Linux 外付け NVMe / microSD 保守・救出**: Raspberry Pi / Jetson / Steam Deck / Linux サーバーのディスクを接続し、Dirty Journal 検査＋Read-Only マウントで安全に救出。
-- **組込み・VM イメージ (`.img`) の非破壊検証**: `--overlay` で差分だけ NTFS 上に保持しつつ動作確認（WinFsp なし環境では GUI / CLI のオフライン閲覧も利用可）。
+- **組込み・VM イメージ (`.img`) の非破壊検証**: `--overlay-fast` / `--overlay-std` で差分だけ NTFS 上に保持しつつ動作確認（WinFsp なし環境では GUI / CLI のオフライン閲覧も利用可）。
 - **停止済み WSL2 (`ext4.vhdx`) の高速検索**: `\\wsl.localhost`（`16.3 MB/s`）を回避し、ネイティブツールから最大 62 倍以上のランダム 4KB 応答で参照可能。
 
 具体的なコマンド例や注意点は [docs/overview.md](docs/overview.md#3-実践ユースケース) を参照してください。
@@ -42,7 +42,7 @@ Windows 11 / 10 向けの **`libext2fs` (`e2fsprogs`) + `WinFsp`** ベース高�
 - **2-Tier 高速・安全 WinFsp パイプライン**: Read-Only 時は既定 `FileInfoTimeout = INFINITE` で Windows NT Cache Manager (`CcCopyRead` / `Mm`) と協調し、`PassQueryDirectoryFileName = 1`・`FspGetDirInfoByName`・早期 `Marker` スキップ・統合 Open/Write Stat でメタデータ経路も高速化。
 - **RO Fast I/O エンジン（`--ro-fast` 既定 / `--overlay-fast`。標準経路は `--ro-std` / `--overlay-std`）**: オープンハンドル `cached_extents`・16 シャード `extent_cache`・`O(log N)` 二分探索（配置解決層は `--rw-fast` 読み取りとも共有）・ロックレス物理セクタ直読 (`win32_io_pread_direct`) を実行（RW モード `--rw-std` / `--rw-fast` では未使用）。
 - **非破壊 NTFS Overlay マウント (`--overlay-fast` / `--overlay-std`)**: Lower ext4 を厳密 Read-Only に保ったまま NTFS フォルダへ Copy-up・新規作成・Whiteout 削除（`.wh.*`）を逃がし、O(1) ハッシュマップ、v2 `.wh.__ext4_lower_id` 検証、`--case-sensitive`（`FileCaseSensitiveInfo`）、POSIX 所有者／パーミッション設定（`--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode`）、および `overlay <status|diff|validate|export|reset>` 管理ツールに対応。
-- **Windows ネイティブ非同期 I/O・診断・多層セーフティ**: `FILE_FLAG_OVERLAPPED`＋FLS イベント再利用で `FileObject->Lock` 直列化を解消し、4KB RMW、GPT/MBR/EBR 境界ガード、Dirty Journal／未対応機能（`encrypt`/`verity`/外部ジャーナル）検出時の RW 抑止（`--ro-fallback`）、Windows 予約名 (`CON`/`NUL` 等) ガード、非破壊 `fsck-lite`・`doctor` 診断、安全な `unmount` ターゲット検証を搭載。
+- **Windows ネイティブ非同期 I/O・診断・多層セーフティ**: `FILE_FLAG_OVERLAPPED`＋FLS イベント再利用で `FileObject->Lock` 直列化を解消し、4KB RMW、GPT/MBR/EBR 境界ガード、Dirty Journal／未対応・未検証機能（`encrypt`/`verity`/外部ジャーナル/`bigalloc`/`quota`/`project`/`orphan_present`/`casefold`/`ea_inode`/`largedir`）検出時の RW 抑止（`--ro-fallback`）・MMP 個別診断、Windows 予約名 (`CON`/`NUL` 等) ガード、`version`・非破壊 `fsck-lite`・`doctor` 診断、安全な `unmount` ターゲット検証を搭載。
 - **Perfetto トレース (`--trace`) & Zero-Patch `e2fsprogs`**: 無効時ゼロオーバーヘッドで [Perfetto UI](https://ui.perfetto.dev/) 形式を出力でき、MSVC 互換シムは `compat/` へ分離。
 
 ## クイックスタート
@@ -69,7 +69,7 @@ Chocolatey / 公式 `.msi` による導入や確認コマンドは [利用ガイ
 
 ### 3. GUI 起動または CLI マウント
 
-- **デスクトップ GUI (`.\build\gui\ZeroExt4Gui.exe`)**: 物理ディスク／`.img` の自動検出と JBD2 状態確認、WinFsp 不要のファイルブラウザ（`Mode`・`UID:GID` 表示含む）、RO / Overlay / RW マウント切替（`L:` 優先、`--case-sensitive`、POSIX `--uid`/`--gid`/`--fmode`/`--dmode` 設定、日英切替、ライト／ダークテーマ）、トレイ常駐に対応し、GPLv2 コードを直接リンクせず `zeroext4.exe` を JSON / Named Event IPC で制御します。
+- **デスクトップ GUI (`.\build\gui\ZeroExt4Gui.exe`)**: 物理ディスク／`.img` の自動検出と JBD2 状態確認、WinFsp 不要のファイルブラウザ（`Mode`・`UID:GID` 表示含む）、RO / Overlay / RW マウント切替（`L:` 優先、`--case-sensitive`、POSIX `--uid`/`--gid`/`--fmode`/`--dmode` 設定、日英切替、ライト／ダークテーマ）、リアルタイム I/O 速度スパークラインおよび累計読取／書込表示、トレイ常駐に対応し、GPLv2 コードを直接リンクせず `zeroext4.exe` を JSON / Named Event IPC で制御します。
 - **CLI 使用例**:
 
 ```powershell

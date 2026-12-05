@@ -3,7 +3,7 @@ if(POLICY CMP0141)
     cmake_policy(SET CMP0141 NEW)
 endif()
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "Embedded")
-project(ZeroExt4 VERSION 0.13.1 LANGUAGES C)
+project(ZeroExt4 VERSION 0.13.2 LANGUAGES C)
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common/zeroext4_version.h.in"

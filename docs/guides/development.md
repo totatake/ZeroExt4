@@ -35,6 +35,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_and_test.ps1 -Clean
 - `build/zeroext4_bench.exe`: Direct I/O 性能評価ベンチマーク実行ファイル（`tests/bench_direct_io.c`）
 - `build/gui/ZeroExt4Gui.exe`: デスクトップ GUI マウントマネージャー（`.NET 10` / WPF）
 
+### 1.3 バージョン管理とリリースタグ整合
+
+- バージョンの正本は [CMakeLists.txt](../../CMakeLists.txt) の `project(ZeroExt4 VERSION <major>.<minor>.<patch> LANGUAGES C)` とし、設定テンプレート [src/common/zeroext4_version.h.in](../../src/common/zeroext4_version.h.in) および Win32 リソーステンプレート [src/cli/zeroext4.rc.in](../../src/cli/zeroext4.rc.in) からビルド時に自動生成して `zeroext4.exe`（`zeroext4 version` / `--version` / `doctor`）へ埋め込みます。
+- GUI 側の [gui/ZeroExt4.Gui/ZeroExt4.Gui.csproj](../../gui/ZeroExt4.Gui/ZeroExt4.Gui.csproj)（`<Version>` / `<AssemblyVersion>` / `<FileVersion>`）も同じ版数へ同期してください。
+- GitHub Actions リリースワークフロー（[.github/workflows/release.yml](../../.github/workflows/release.yml)）では `v*.*.*` タグ名と `CMakeLists.txt` / `.csproj` のバージョン一致を自動検証し、不一致時はリリースビルドを停止します。
+
 ---
 
 ## 2. `e2fsprogs` アップストリーム更新手順

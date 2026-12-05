@@ -4,7 +4,7 @@ This file provides concise repository context, build/test commands, and non-nego
 
 ## 1. Repository Map
 
-- `src/cli/` — `zeroext4.exe` CLI entry point (`list`, `inspect`, `fsck-lite`, `doctor`, `overlay`, `mkfs`, `mount`, `unmount`, offline ops, `--json`, `--json-events`)
+- `src/cli/` — `zeroext4.exe` CLI entry point (`list`, `inspect`, `fsck-lite`, `doctor`, `version`, `overlay`, `mkfs`, `mount`, `unmount`, offline ops, `--json`, `--json-events`)
 - `src/driver/` — WinFsp `FSP_FILE_SYSTEM_INTERFACE` callbacks (including Reparse Point symlinks), dynamic `winfsp-x64.dll` loader, UAC session mount-point helper
 - `src/vfs/` — Modular VFS operations (`ext4_vfs.h`, `op_init.c` .. `op_flush.c`) and 16-shard dentry cache
 - `src/extent/` — Lockless Direct Extent I/O engine & 16-shard `extent_cache` (`O(log N)` binary search)

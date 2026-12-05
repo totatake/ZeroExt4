@@ -167,9 +167,9 @@ errcode_t win32_io_pread_direct(io_channel channel, uint64_t part_rel_offset,
   3. **RAW**: 先頭が直接ファイルシステムスーパーブロックである場合は `style = "RAW"`, `partition_number = 0` として扱う。
 
 ### 4.2 `superblock_probe.h` / `.c`
-- `ext4_probe_superblock_buffer(const uint8_t *sb_1024, ext4_probe_result_t *out)` および `ext4_probe_partition(...)`
+- `ext4_probe_superblock_buffer(const uint8_t *sb_1024, ext4_probe_result_t *out)`、`ext4_probe_partition(...)`、および共通容量算出ヘルパ `ext4_compute_space_from_counts(...)`
 - 検査項目:
-  - Magic `0xEF53`、FS 種別判定（`EXT4` / `EXT3` / `EXT2`）、UUID、ボリュームラベル、Feature フラグ。
+  - Magic `0xEF53`、FS 種別判定（`EXT4` / `EXT3` / `EXT2`）、UUID、ボリュームラベル、`s_overhead_clusters`・`s_r_blocks_count`（root 予約ブロック）を考慮した容量計算、Feature フラグ、ZeroExt4 検証済み RW マスク判定（`ext4_probe_rw_unsupported_incompat` / `ext4_probe_rw_unsupported_ro_compat`）、および MMP (`EXT4_FEATURE_INCOMPAT_MMP`) 個別診断。
   - JBD2 ジャーナル検査（`s_journal_inum` のブロック 0 を `ext2fs_bmap2` 経由で読み出し、Big-Endian `JBD2_MAGIC_NUMBER = 0xC03B3998` ヘッダの `s_start` at `+0x1C` および `s_errno` at `+0x20` を解析）：
     - `EXT4_JOURNAL_NONE`: `!HAS_JOURNAL`
     - `EXT4_JOURNAL_CLEAN`: `!INCOMPAT_RECOVER`, `!EXT2_ERROR_FS`, `s_start == 0`, `s_errno == 0`
@@ -218,7 +218,7 @@ typedef struct ext4_vfs_ctx {
 | `op_rename.c` | `ext4_vfs_rename` | Exclusive | 種別整合性・子孫移動禁止・`replace_if_exists`・Windows 大小文字のみリネーム対応、ディレクトリ移動時の `..` 更新。 |
 | `op_truncate.c` | `ext4_vfs_truncate` | Exclusive | `ext2fs_file_set_size2` による縮小（ブロック解放）およびスパース拡張。 |
 | `op_symlink.c` | `ext4_vfs_symlink`, `ext4_vfs_readlink` | Exclusive / Shared | 60B 未満 Fast Symlink / 60B 以上ブロック格納リンクの作成と読取。 |
-| `op_statfs.c` | `ext4_vfs_statfs`, `ext4_vfs_set_label` | Shared / Exclusive | ボリューム容量・シリアル番号・ラベル取得と更新（スーパーブロック CRC32C 再計算含む）。 |
+| `op_statfs.c` | `ext4_vfs_statfs`, `ext4_vfs_lower_statfs`, `ext4_vfs_set_label` | Shared / Exclusive | `ext4_compute_space_from_counts()` を `superblock_probe.c` と共有したボリューム容量取得（`s_r_blocks_count`・`s_overhead_clusters` 反映）、シリアル番号・ラベル取得と更新（スーパーブロック CRC32C 再計算含む）。 |
 | `op_flush.c` | `ext4_vfs_flush` | Exclusive | `ext2fs_flush` によるメタデータ・ビットマップ・I/O キャッシュ同期。 |
 
 ---
@@ -250,7 +250,7 @@ typedef struct ext4_vfs_ctx {
   - Lower に由来するエントリには Lower の `ext2_ino_t` を引き継ぎ、Upper 新規作成エントリにはパスハッシュ由来の決定論的合成 `ext2_ino_t`（`0x80000000U+`）を割り当て、動的リサイズ可能な `ino_buckets` / `path_buckets` 双方向ハッシュテーブル（Shared ロック高速パス付き `O(1)` 検索）で管理（`rename` 時も `ino` を不変に保ちつつ配下パスを一括更新）。
 - **Copy-up (`ensure_upper_copy`) & マージ列挙 (`overlay_vfs_readdir`) & 管理ツール (`overlay_tools.c`)**:
   - Lower のみ存在するファイルへの `writable` オープン・`write`・`truncate`・`set_times`・`rename` 時に一時ファイル経由で Upper へ原子的コピーアップ（`ext4_vfs_lower_read` により RO Fast I/O 経由で高速転送。ディレクトリ rename の事前サイズ計測・NTFS 空き容量検査・失敗時ロールバック付き）。
-  - `readdir` は Upper と Lower をハッシュ索引 (`ov_name_list_t`) で重複排除・ホワイトアウトフィルタ付きで統合し、`.wh.*` マーカーを透過的に隠蔽する。`overlay_tools.c` はオフライン `status` / `diff` / `validate` / `export` (POSIX USTAR `.tar` + `manifest.json`) / `reset` を提供する。
+  - `readdir` は Upper と Lower をハッシュ索引 (`ov_name_list_t`) で重複排除・ホワイトアウトフィルタ付きで統合し、`.wh.*` マーカーを透過的に隠蔽する。`overlay_vfs_statfs()` は Lower ext4 の使用量 (`lower_used`) に Upperdir の利用可能容量 (`avail`) を加算し `total_bytes = lower_used + avail`、`free_bytes = avail`（常に `0 <= free_bytes <= total_bytes`）を返す。`overlay_tools.c` はオフライン `status` / `diff` / `validate` / `export` (POSIX USTAR `.tar` + `manifest.json`) / `reset` を提供する。
 
 ---
 
@@ -278,7 +278,7 @@ typedef struct ext4_vfs_ctx {
   - `FileInfoTimeout = (UINT32)-1` (`INFINITE`, Read-Only マウント時既定) または `1000` (`--rw-std` / `--rw-fast` / `--overlay-fast` / `--overlay-std` 時既定、`--file-info-timeout` で上書き可)
   - `CaseSensitiveSearch = ctx->case_insensitive ? 0 : 1`、`CasePreservedNames = 1`、`UnicodeOnDisk = 1`
   - `PersistentAcls = 0`、`ReadOnlyVolume = ctx->read_only ? 1 : 0`、`SupportsPosixUnlinkRename = 1`
-  - `FileSystemName = L"ext4"`
+  - `FileSystemName = L"ext4"`（またマウント時に ext4 側の `volume_label` が空文字の場合は、WinFsp の `VolumeLabel` 既定値として `L"ZeroExt4"` を設定する）
 - **動的ロード (`FspTryLoadDll` / `FspGetRuntimeApi`)**:
   - `winfsp-x64.dll` → レジストリ `HKLM\SOFTWARE\WOW6432Node\WinFsp\InstallDir` → `HKLM\SOFTWARE\WinFsp\InstallDir` → `%ProgramFiles(x86)%\WinFsp\bin\winfsp-x64.dll` → `%ProgramFiles%\WinFsp\bin\winfsp-x64.dll` の順で解決。
 - **インプロセス検証サポート**:

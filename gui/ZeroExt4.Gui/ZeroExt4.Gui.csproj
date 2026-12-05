@@ -6,9 +6,9 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>ZeroExt4Gui</AssemblyName>
     <RootNamespace>ZeroExt4.Gui</RootNamespace>
-    <Version>0.13.1</Version>
-    <AssemblyVersion>0.13.1.0</AssemblyVersion>
-    <FileVersion>0.13.1.0</FileVersion>
+    <Version>0.13.2</Version>
+    <AssemblyVersion>0.13.2.0</AssemblyVersion>
+    <FileVersion>0.13.2.0</FileVersion>
     <ApplicationIcon>Assets\zeroext4.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>

@@ -10,11 +10,11 @@ A high-performance **ext2 / ext3 / ext4** user-space filesystem driver, CLI tool
 
 - **Warm Read**: Up to **`10.8 GB/s`** / **`261K IOPS`** — **`53x–72x` faster than WSL2 (`\\wsl.localhost`)** and **`1.05x–1.10x` vs Native NTFS**
 - **Cold Real NVMe Read**: **`1,514 MB/s`** — **`19.3x` faster than upstream `libext2fs` default path** and **`9.7x` faster than WSL2 9P** (matching WSL2 Linux Kernel direct `1,510 MB/s`)
-- **Safety**: **Zero BSOD risk** in user space, plus non-destructive `--overlay` mode that never modifies the underlying ext4 volume
+- **Safety**: **Zero BSOD risk** in user space, plus non-destructive Overlay mode (`--overlay-fast` / `--overlay-std`) that never modifies the underlying ext4 volume
 
 | Approach | Mount Style | Warm Read (`1MB` / `4KB Rnd`) | Cold NVMe (`1MB`) | Modern ext4 | BSOD Risk | Non-Destructive Write |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`ZeroExt4` (Default RO / RO Fast I/O)** | **Drive (`L:` etc.)** | **`10,795` / `1,020 MB/s`**<br><sub>(`1.05x–1.10x` vs Native NTFS)</sub> | **`1,514 MB/s`** | **Yes (`libext2fs`)** | **Zero** | **Yes (`--overlay`)** |
+| **`ZeroExt4` (Default RO / RO Fast I/O)** | **Drive (`L:` etc.)** | **`10,795` / `1,020 MB/s`**<br><sub>(`1.05x–1.10x` vs Native NTFS)</sub> | **`1,514 MB/s`** | **Yes (`libext2fs`)** | **Zero** | **Yes (`--overlay-fast` / `--overlay-std`)** |
 | **WSL2 (`wsl --mount` + 9P)** | UNC (`\\wsl.localhost`) | `205` / `16.3 MB/s`<br><sub>(`1/53–1/72` of `ZeroExt4`)</sub> | `157 MB/s` | Yes | Low (VM req.) | No |
 | **Legacy Kernel FSD (`Ext2Fsd`, etc.)** | Drive | Fast | Fast | Partial / Legacy | **High** | No |
 | **Commercial Drivers / Viewers** | Drive / Viewer | Fast / Copy req. | Fast / Copy req. | Yes / Partial | Medium / Zero | No |
@@ -28,10 +28,10 @@ A high-performance **ext2 / ext3 / ext4** user-space filesystem driver, CLI tool
 
 ## Key Use Cases
 
-- **Dual-Boot Large AI Model Sharing**: `mmap` and load 10–100 GB GGUF / Safetensors models directly from Linux ext4 into Windows LM Studio / `llama.cpp` / ComfyUI with zero duplication (pair with `--overlay` to isolate Windows-side caches without touching ext4).
+- **Dual-Boot Large AI Model Sharing**: `mmap` and load 10–100 GB GGUF / Safetensors models directly from Linux ext4 into Windows LM Studio / `llama.cpp` / ComfyUI with zero duplication (pair with `--overlay-fast` to isolate Windows-side caches without touching ext4).
 - **ML Datasets / Video & 3D Asset Sharing**: Traverse large directories smoothly via a 16-shard positive/negative dentry cache and `FspGetDirInfoByName`.
 - **External Linux NVMe / microSD Recovery**: Inspect JBD2 dirty journals and mount read-only to safely recover Raspberry Pi / Jetson / Steam Deck / Linux server drives.
-- **Non-Destructive Embedded / VM Image (`.img`) Testing**: Isolate modifications in an NTFS `--overlay` while keeping the base `.img` untouched (offline CLI/GUI browsing works without WinFsp).
+- **Non-Destructive Embedded / VM Image (`.img`) Testing**: Isolate modifications in an NTFS Overlay (`--overlay-fast` / `--overlay-std`) while keeping the base `.img` untouched (offline CLI/GUI browsing works without WinFsp).
 - **Fast Access to Stopped WSL2 (`ext4.vhdx`) Images**: Bypass `\\wsl.localhost` (`16.3 MB/s`) and read files 62x+ faster on random 4KB workloads from native Windows tools.
 
 See [docs/overview.md](docs/overview.md#3-実践ユースケース) for command examples and operational caveats.
@@ -42,7 +42,7 @@ See [docs/overview.md](docs/overview.md#3-実践ユースケース) for command 
 - **2-Tier High-Speed WinFsp Pipeline**: Read-only mounts default to `FileInfoTimeout = INFINITE` (`CcCopyRead` / `Mm`) alongside `PassQueryDirectoryFileName = 1`, `FspGetDirInfoByName`, early `Marker` skipping, and single-pass Open/Write Stat.
 - **RO Fast I/O Engine (`--ro-fast` default / `--overlay-fast`; use `--ro-std` / `--overlay-std` for standard path)**: Uses open-handle `cached_extents`, a 16-shard `extent_cache`, `O(log N)` binary search (extent-resolution layer shared with `--rw-fast` reads), and lockless parallel physical-sector reads (`win32_io_pread_direct`). Never used in RW modes (`--rw-std` / `--rw-fast`).
 - **Non-Destructive NTFS Overlay Mount (`--overlay-fast` / `--overlay-std`)**: Keeps the lower ext4 volume strictly read-only while redirecting copy-up writes, new files, and whiteout deletions (`.wh.*`) to an NTFS folder with O(1) hash maps, v2 `.wh.__ext4_lower_id` guard, `--case-sensitive` (`FileCaseSensitiveInfo`) support, configurable POSIX ownership/permissions (`--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode`), and `overlay <status|diff|validate|export|reset>` management tools.
-- **Native Windows Async I/O, Diagnostics & Safety Guards**: Eliminates `FileObject->Lock` contention via `FILE_FLAG_OVERLAPPED` + FLS events, performs 4KB RMW, enforces GPT/MBR/EBR partition boundary clamping, blocks unsafe RW mounts on dirty JBD2 journals (`--ro-fallback`) or unsupported ext4 features (`encrypt`/`verity`/`s_journal_dev`), guards Windows reserved names (`CON`/`NUL`/etc.), provides read-only `fsck-lite` & `doctor` diagnostics, and verifies WinFsp/ext4 ownership on `unmount`.
+- **Native Windows Async I/O, Diagnostics & Safety Guards**: Eliminates `FileObject->Lock` contention via `FILE_FLAG_OVERLAPPED` + FLS events, performs 4KB RMW, enforces GPT/MBR/EBR partition boundary clamping, blocks unsafe RW mounts on dirty JBD2 journals (`--ro-fallback`) or unverified/unsupported ext4 features (`encrypt`/`verity`/`s_journal_dev`/`bigalloc`/`quota`/`project`/`orphan_present`/`casefold`/`ea_inode`/`largedir`) with explicit MMP diagnostics, guards Windows reserved names (`CON`/`NUL`/etc.), provides `version`, `fsck-lite` & `doctor` diagnostics, and verifies WinFsp/ext4 ownership on `unmount`.
 - **Perfetto Tracing (`--trace`) & Zero-Patch `e2fsprogs`**: Exports lockless thread-local trace spans for [Perfetto UI](https://ui.perfetto.dev/) with zero overhead when off, while isolating MSVC compatibility shims in `compat/`.
 
 ## Quick Start
@@ -69,7 +69,7 @@ See [Usage Guide §1](docs/guides/usage.md#1-winfsp-ランタイムのインス�
 
 ### 3. Launch GUI or Mount via CLI
 
-- **Desktop GUI (`.\build\gui\ZeroExt4Gui.exe`)**: Auto-detects disks and `.img` files, inspects JBD2 journal status, browses files with `Mode` and `UID:GID` metadata without WinFsp, switches RO / Overlay / RW modes (default `L:` drive preference, `--case-sensitive`, configurable POSIX `--uid`/`--gid`/`--fmode`/`--dmode`, English/Japanese UI, Dark/Light theme), stays in the system tray, and communicates with `zeroext4.exe` over JSON / Named Event IPC without linking GPLv2 native code.
+- **Desktop GUI (`.\build\gui\ZeroExt4Gui.exe`)**: Auto-detects disks and `.img` files, inspects JBD2 journal status, browses files with `Mode` and `UID:GID` metadata without WinFsp, switches RO / Overlay / RW modes (default `L:` drive preference, `--case-sensitive`, configurable POSIX `--uid`/`--gid`/`--fmode`/`--dmode`, English/Japanese UI, Dark/Light theme), displays live read/write throughput sparklines and cumulative totals, stays in the system tray, and communicates with `zeroext4.exe` over JSON / Named Event IPC without linking GPLv2 native code.
 - **CLI Examples**:
 
 ```powershell

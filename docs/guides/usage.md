@@ -51,11 +51,11 @@ Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\WinFsp" -Name InstallDir
   - `.img` / `.raw` ファイルの追加（**「イメージを追加...」** ボタンまたはドラッグ＆ドロップ）と新規 ext4 イメージ作成（**「新規作成...」**）は左ペイン下部から実行できます（非管理者権限のまま利用可能）。
 - **マウント設定タブ**:
   - モードカードから **Read-Only**（既定・RO Fast I/O ON）・**Overlay**（v2 `.wh.__ext4_lower_id` 事前検証・非空未識別フォルダ拒否ガード・**差分確認 / `.tar` エクスポート / 安全リセット** UI 付き）・**Read-Write**（Dirty／エラー／暗号化検出時は安全のため自動抑止し RO / Overlay を推奨）を選択し、空きドライブレター（既定は `L:` 優先）または空 NTFS フォルダへワンクリックでマウントします。
-  - 詳細設定ではモード別の高速 I/O 切替（RO / Overlay 時のみ `RO Fast I/O`、Read-Write 時のみ `--rw-fast-io` を表示）・大文字／小文字の区別（`--case-sensitive`）・**POSIX 所有者／パーミッション設定**（`--uid` / `--gid` / `--inherit-owner` / `--fmode` / `--dmode`、ボリュームごとのプリセット保存対応）・LRU キャッシュブロック数・デバッグログ・Perfetto トレース出力・同等 CLI コマンドのコピーを行えます（「詳細 & ログ」タブの **「診断を実行 (`doctor`)」** ボタンから環境・ボリューム・Upperdir の一括診断も可能です）。
+  - 詳細設定ではモード別の高速 I/O 切替（RO / Overlay 時のみ `RO Fast I/O`、Read-Write 時のみ `--rw-fast` を表示）・大文字／小文字の区別（`--case-sensitive`）・**POSIX 所有者／パーミッション設定**（`--uid` / `--gid` / `--inherit-owner` / `--fmode` / `--dmode`、ボリュームごとのプリセット保存対応）・LRU キャッシュブロック数・デバッグログ・Perfetto トレース出力・同等 CLI コマンドのコピーを行えます（「詳細 & ログ」タブの **「診断を実行 (`doctor`)」** ボタンから環境・ボリューム・Upperdir の一括診断も可能です）。
 - **アクティブマウントタブ & システムトレイ**:
-  - 稼働中のマウントごとの読取／書込スループット（MB/s）および累計転送量をリアルタイム表示し、「エクスプローラーで開く」や安全なアンマウントを実行できます。
+  - 稼働中のマウントごとの読取／書込スループット（MB/s＋時系列スパークライン）および累計読取／累計書込転送量をリアルタイム表示し、「エクスプローラーで開く」や安全なアンマウントを実行できます。
   - マウント中にウィンドウを閉じた場合はシステムトレイへ最小化してマウントを維持できます（トレイメニューから再表示・開く・一括アンマウント終了が可能）。
-  - 異常終了などで残留したドライブレターがある場合は **「残留ドライブ解除」** からクリーンアップできます（`QueryDosDeviceW` / `GetVolumeInformationW` により ZeroExt4/WinFsp 残留ドライブまたは `ext4` マウントのみを自動検出し、`C:` や通常の NTFS/exFAT ドライブ等は誤って解除されないよう保護されています）。
+  - 異常終了などで残留したドライブレターがある場合は **「残留ドライブ解除」** からクリーンアップできます（`QueryDosDeviceW` / `GetVolumeInformationW` により ZeroExt4/WinFsp 残留ドライブまたは `ZeroExt4` / `ext4` ボリュームを安全に検証し、`C:` や通常の NTFS/exFAT ドライブ等は誤って解除されないよう保護されています。なおラベル未設定 ext4 ボリュームの既定表示名は `ZeroExt4` です）。
 - **ファイルブラウザタブ（WinFsp 不要）**:
   - WinFsp が未導入の環境でも、`zeroext4 ls --json` を通じて ext2 / ext3 / ext4 内のディレクトリ・ファイル一覧（種別・名前・サイズ・`Mode`・**`UID:GID`**・`Inode`・更新日時）を非破壊で閲覧できます。
 - **ライト／ダークテーマ切替**:
@@ -68,11 +68,12 @@ Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\WinFsp" -Name InstallDir
 ### 3.1 オフライン検査・イメージ操作
 
 ```powershell
-# 物理ドライブ一覧またはイメージファイルのパーティション解析・診断（管理者権限で物理ディスクアクセス可）
+# 物理ドライブ一覧またはイメージファイルのパーティション解析・診断・版数確認（管理者権限で物理ディスクアクセス可）
 .\build\zeroext4.exe list
 .\build\zeroext4.exe inspect <image_or_disk> [--partition <N>] [--json]
 .\build\zeroext4.exe fsck-lite <image_or_disk> [--partition <N>] [--json]
 .\build\zeroext4.exe doctor [--source <image_or_disk>] [--partition <N>] [--overlay <ntfs_upper_dir>] [--json]
+.\build\zeroext4.exe version [--json]   # または --version / -v
 
 # Overlay Upperdir の差分確認・検証・.tar エクスポート・安全リセット
 .\build\zeroext4.exe overlay status   --upper D:\ext4_upper [--lower <image_or_disk>] [--partition <N>] [--json]
@@ -156,13 +157,13 @@ Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\WinFsp" -Name InstallDir
 ### 3.3 シンボリックリンクと Windows 名前空間ガードの仕様
 
 - **シンボリックリンク (WinFsp Reparse Point `SYMLINK`)**:
-  - 通常の Read-Only / `--rw` マウントでは ext4 上のシンボリックリンクを Windows Reparse Point として公開します（ボリューム内の POSIX 絶対パスもボリューム相対パスへ自動変換）。ホスト側のパスへ越境する相対 `..` やドライブ文字・UNC を含むターゲットは安全のため解決を拒否します。
-  - `--overlay` モードでは下位 ext4 の symlink の読取（`readlink`）および Whiteout による削除が可能ですが、symlink 自体の Copy-up 書き込み・リネーム・Upper への新規 symlink 作成は非対応（`-ENOTSUP`）となります。
-  - また `--overlay` で下位 ext4 由来ディレクトリをリネームするとサブツリー全体が Upperdir へ Copy-up されるため、事前に空き容量検査・大容量警告・失敗時ロールバックが行われます。
+  - 通常の Read-Only / `--rw-std`・`--rw-fast` マウントでは ext4 上のシンボリックリンクを Windows Reparse Point として公開します（ボリューム内の POSIX 絶対パスもボリューム相対パスへ自動変換）。ホスト側のパスへ越境する相対 `..` やドライブ文字・UNC を含むターゲットは安全のため解決を拒否します。
+  - `--overlay-fast` / `--overlay-std` モードでは下位 ext4 の symlink の読取（`readlink`）および Whiteout による削除が可能ですが、symlink 自体の Copy-up 書き込み・リネーム・Upper への新規 symlink 作成は非対応（`-ENOTSUP`）となります。
+  - また `--overlay-fast` / `--overlay-std` で下位 ext4 由来ディレクトリをリネームするとサブツリー全体が Upperdir へ Copy-up されるため、事前に空き容量検査・大容量警告・失敗時ロールバックが行われます。
 - **Windows 非互換名と大小文字衝突**:
   - `CON`, `NUL`, `AUX`, `PRN`, `COM1..9`, `LPT1..9`（拡張子付き含む）や `< > : " | ? *` 等を含むパスは新規作成・リネーム・Upperdir Copy-up を安全に拒否します（Lower Read-Only 側での既存参照のみ維持）。
   - 既定の大文字小文字を区別しないマウント下で `Foo.txt` と `foo.txt` が共存する場合は、厳密一致を最優先しつつフォールバック時に辞書順最小名 → 最小 inode の決定論的順序で解決し警告ログを出力します（完全一致アクセスが必要な場合は `--case-sensitive` を指定してください）。
-  - `--overlay`（既定 CI モード）では、アプリが大文字表記のパスで書き込んでも祖先ディレクトリ・既存ファイルの表記を **Upperdir NTFS 実表記 ＞ Lower ext4 実表記 ＞ 呼び出し元の要求表記** の順で自動正規化します。旧バージョン等で Upperdir 側に大文字ディレクトリが作られてしまった場合は、`zeroext4 overlay reset --upper <dir> --yes` で Upperdir のみ初期化すると Lower の実表記で再構築できます（Lower ext4 は変更されません）。
+  - `--overlay-fast` / `--overlay-std`（既定 CI モード）では、アプリが大文字表記のパスで書き込んでも祖先ディレクトリ・既存ファイルの表記を **Upperdir NTFS 実表記 ＞ Lower ext4 実表記 ＞ 呼び出し元の要求表記** の順で自動正規化します。旧バージョン等で Upperdir 側に大文字ディレクトリが作られてしまった場合は、`zeroext4 overlay reset --upper <dir> --yes` で Upperdir のみ初期化すると Lower の実表記で再構築できます（Lower ext4 は変更されません）。
 
 ### 3.4 安全なアンマウントと管理者権限時のドライブ可視性
 

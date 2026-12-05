@@ -1,4 +1,5 @@
 #include "test_common.h"
+#include "zeroext4_version.h"
 
 #ifndef ZEROEXT4_CLI_PATH
 #define ZEROEXT4_CLI_PATH "zeroext4.exe"
@@ -189,12 +190,12 @@ static int test_cli_version_command(void) {
 
     rc = run_cli(out, sizeof(out), "version --json");
     TEST_ASSERT_EQ_INT(0, rc);
-    TEST_ASSERT(strstr(out, "\"version\":\"0.13.1\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"version\":\"" ZEROEXT4_VERSION_STRING "\"") != NULL);
     TEST_ASSERT(strstr(out, "\"libext2fs_version\":") != NULL);
 
     rc = run_cli(out, sizeof(out), "--version");
     TEST_ASSERT_EQ_INT(0, rc);
-    TEST_ASSERT(strstr(out, "ZeroExt4 0.13.1") != NULL);
+    TEST_ASSERT(strstr(out, "ZeroExt4 " ZEROEXT4_VERSION_STRING) != NULL);
 
     return 0;
 }

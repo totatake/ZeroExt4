@@ -70,17 +70,17 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 | `test_multi_group_backup_superblock_flush` | 複数ブロックグループ（140MB 規模）環境でのバックアップスーパーブロック／BGD フラッシュ安全検証 |
 | `test_concurrent_rw_and_dentry_invalidation_stress` | 並列 RW アクセスと Dentry 世代無効化・`fs_lock` が混在する高負荷ストレステスト（ASan 対象） |
 | `test_case_sensitive_coexistence` | `case_insensitive = 0` 時における `/Foo.txt` / `/foo.txt`・`/Sub` / `/sub` 共存・リネーム・削除・RO 再マウント永続性検証 |
-| `test_rw_batched_extent_write_and_read_coherence` | RO＋`--rw-fast-io` 拒否 (`-EINVAL`)、既定 `--rw` (`e2fsprogs` 準拠) 書込／読込、オプトイン `--rw --rw-fast-io` バッチ連続エクステント書込・並列読取・非アライメント/スパースホール/EOF追記整合性・`ENOSPC` 安全境界・メタデータ整合性・RO 再マウント検証 |
-| `test_rw_extent_tree_split_reverse_and_fsck_integrity` | `--rw --rw-fast-io` における 420 断片書込の多段エクステント木分割 (`depth 0 -> 1 -> 2`)、逆順スパース挿入 (`insert_before`)＋親インデックス更新、ブロック重複／`i_blocks`／空きブロック／チェックサム全件検査 |
-| `test_rw_uninit_extent_fallback_and_truncate_stress` | `--rw --rw-fast-io` における初期化済＋`UNINIT`＋スパースホール横断書込時の標準フォールバック切替、`truncate`＋再伸長ゼロ埋め、削除後ブロック再利用混合ストレス＋全件整合性検査 |
+| `test_rw_batched_extent_write_and_read_coherence` | RO＋`--rw-fast` (`enable_rw_fast_io`) 拒否 (`-EINVAL`)、既定 `--rw-std` (`e2fsprogs` 準拠) 書込／読込、オプトイン `--rw-fast` バッチ連続エクステント書込・並列読取・非アライメント/スパースホール/EOF追記整合性・`ENOSPC` 安全境界・メタデータ整合性・RO 再マウント検証 |
+| `test_rw_extent_tree_split_reverse_and_fsck_integrity` | `--rw-fast` (`enable_rw_fast_io`) における 420 断片書込の多段エクステント木分割 (`depth 0 -> 1 -> 2`)、逆順スパース挿入 (`insert_before`)＋親インデックス更新、ブロック重複／`i_blocks`／空きブロック／チェックサム全件検査 |
+| `test_rw_uninit_extent_fallback_and_truncate_stress` | `--rw-fast` (`enable_rw_fast_io`) における初期化済＋`UNINIT`＋スパースホール横断書込時の標準フォールバック切替、`truncate`＋再伸長ゼロ埋め、削除後ブロック再利用混合ストレス＋全件整合性検査 |
 | `test_rw_fast_io_multileaf_hole_boundary_write_and_read` | 1KB ブロック＋3,800 断片で構築した `eh_depth == 2`（複数 `level-1` サブツリー）の境界ホール横断読取・書込および EOF 追記（`find_next_leaf_after` 重複／ゼロ読込防止＋`verify_ext4_image_integrity` 検証） |
-| `test_rw_fast_io_fsx_fuzzer` | `fsx` 型ランダムファザー（既定 4KB 1,200回＋1KB 1,500回＋`--rw` 300回、`ZEROEXT4_FSX_SEED`/`ZEROEXT4_FSX_OPS` でシード・回数可変）、ランダム `write`/`read`/`truncate`、シャドウバッファ 1B 照合、`verify_ext4_image_integrity`＋RO Fast I/O 再読込 |
-| `test_rw_fast_io_concurrent_rw_stress` | `--rw --rw-fast-io` 有効下での 10 スレッド同時並列 RW ストレス（同一 iノード異ストライプ 4 書込＋128KB スパースホール維持・Read-After-Write 検証、別ファイル `truncate`/`flush`、作成/リネーム/削除競合、並列 4 読込）＋ `verify_ext4_image_integrity` ＋ RO Fast I/O 全ストライプ照合 |
-| `test_rw_fast_io_large_file_4gb_sparse_boundary` | `--rw --rw-fast-io` での `2 GiB` / `4 GiB` 境界跨ぎスパース書込・ホールゼロ読取・`LARGE_FILE` 機能フラグ付与・4 GiB 境界跨ぎ `truncate` 縮小／再伸長ゼロ埋め＋`verify_ext4_image_integrity`＋RO Direct Extent I/O 再照合 |
+| `test_rw_fast_io_fsx_fuzzer` | `fsx` 型ランダムファザー（既定 4KB 1,200回＋1KB 1,500回＋`--rw-std` 相当 300回、`ZEROEXT4_FSX_SEED`/`ZEROEXT4_FSX_OPS` でシード・回数可変）、ランダム `write`/`read`/`truncate`、シャドウバッファ 1B 照合、`verify_ext4_image_integrity`＋RO Fast I/O 再読込 |
+| `test_rw_fast_io_concurrent_rw_stress` | `--rw-fast` (`enable_rw_fast_io`) 有効下での 10 スレッド同時並列 RW ストレス（同一 iノード異ストライプ 4 書込＋128KB スパースホール維持・Read-After-Write 検証、別ファイル `truncate`/`flush`、作成/リネーム/削除競合、並列 4 読込）＋ `verify_ext4_image_integrity` ＋ RO Fast I/O 全ストライプ照合 |
+| `test_rw_fast_io_large_file_4gb_sparse_boundary` | `--rw-fast` (`enable_rw_fast_io`) での `2 GiB` / `4 GiB` 境界跨ぎスパース書込・ホールゼロ読取・`LARGE_FILE` 機能フラグ付与・4 GiB 境界跨ぎ `truncate` 縮小／再伸長ゼロ埋め＋`verify_ext4_image_integrity`＋RO Direct Extent I/O 再照合 |
 | `test_case_insensitive_collision_priority` | `/Foo.txt`・`/foo.txt` 共存下での厳密一致優先・フォールバック時の決定論的順序解決 ＆ `ext4_vfs_get_ci_collision_count` 検証 |
-| `test_ext4_format_boundaries_phase3` | 1KB ブロック 380 断片の `eh_depth >= 2` 多段木＋`fsck-lite` 検証、非ゼロ汚染済み `UNINIT` エクステントの RO/RW ゼロ埋め直読、`inline_data` の RO フォールバック読取＆`--rw` 書込展開検証 |
-| `test_rw_standard_stateless_coherence` | 標準 `--rw`（ステートレス経路）における連続 64 回 4KB 書込/読込、別ハンドル書込即時可視性、`truncate` および事後 `fsck-lite` 健全性検証 |
-| `test_create_uid_gid_modes_and_inheritance` | `--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode` 指定作成、`setgid` ディレクトリ継承、`--rw` 再マウント永続性検証 |
+| `test_ext4_format_boundaries_phase3` | 1KB ブロック 380 断片の `eh_depth >= 2` 多段木＋`fsck-lite` 検証、非ゼロ汚染済み `UNINIT` エクステントの RO/RW ゼロ埋め直読、`inline_data` の RO フォールバック読取＆`--rw-std` 書込展開検証 |
+| `test_rw_standard_stateless_coherence` | 標準 `--rw-std`（ステートレス経路）における連続 64 回 4KB 書込/読込、別ハンドル書込即時可視性、`truncate` および事後 `fsck-lite` 健全性検証 |
+| `test_create_uid_gid_modes_and_inheritance` | `--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode` 指定作成、`setgid` ディレクトリ継承、`--rw-std` 再マウント永続性検証 |
 | `test_ci_dir_and_self_symlink_dentry_cache` | ケース非区別環境での混合ケース親経由 symlink＋実ディレクトリ（`AAA`/`aaa`, `bbb`/`BBB`）共存時の `dentry_cache` 誤キャッシュ抑止検証 |
 
 ### 2.4 `winfsp_callbacks` ([tests/test_winfsp_callbacks.c](../tests/test_winfsp_callbacks.c))
@@ -88,7 +88,7 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 | テスト関数 | 主な検証内容 |
 | :--- | :--- |
 | `test_winfsp_interface_e2e` | `FSP_FILE_SYSTEM_INTERFACE` 全主要コールバック（`GetVolumeInfo`, `SetVolumeLabel`, `GetSecurityByName`, `Create`, `Open`, `Overwrite`, `Read`/`EOF`, `Write`, `Flush`, `SetBasicInfo`, `SetFileSize`, `CanDelete`, `SetDelete`, `Rename`, `ReadDirectory` Marker ページング, `Cleanup`, `Close`） |
-| `test_winfsp_rw_fast_io_e2e` | `--rw --rw-fast-io` 有効時の `FSP_FILE_SYSTEM_INTERFACE` E2E（128KB 書込・非アライン上書・`WriteToEndOfFile`・`ConstrainedIo` クランプ/EOF・スパース読取・`SetFileSize` 伸縮/`SetAllocationSize`・`Overwrite`・`Rename`・`GetDirInfoByName`・`SetDelete` 取消/確定・RO Direct Extent I/O 再読込照合） |
+| `test_winfsp_rw_fast_io_e2e` | `--rw-fast` (`enable_rw_fast_io`) 有効時の `FSP_FILE_SYSTEM_INTERFACE` E2E（128KB 書込・非アライン上書・`WriteToEndOfFile`・`ConstrainedIo` クランプ/EOF・スパース読取・`SetFileSize` 伸縮/`SetAllocationSize`・`Overwrite`・`Rename`・`GetDirInfoByName`・`SetDelete` 取消/確定・RO Direct Extent I/O 再読込照合） |
 | `test_winfsp_volume_params_ro_cache_timeout` | RO マウント時 `FileInfoTimeout = INFINITE` と RW/Overlay 時有限タイムアウト設定の検証 |
 | `test_winfsp_get_dir_info_by_name_and_large_readdir` | `PassQueryDirectoryFileName = 1` ＋ `FspGetDirInfoByName` 単一検索および多件数ディレクトリページネーション検証 |
 | `test_winfsp_safe_unmount_target` | `zeroext4 unmount` 時のターゲット対象検証（非 ZeroExt4 / 非 WinFsp ドライブの誤解除抑止） |
@@ -100,7 +100,7 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 
 | テスト関数 | 主な検証内容 |
 | :--- | :--- |
-| `test_direct_extent_deep_tree_and_holes` | RW＋RO Fast I/O / `--no-ro-fast-io` 指定および `--ro-fast-io`＋`--no-ro-fast-io` 矛盾指定拒否 (`-EINVAL`)、RW 自動無効、既定 RO（RO Fast I/O 自動有効）での 8 断片・多段エクステント木 (`eh_depth >= 1`) 抽出＆スパース横断非アライン直読と `--no-ro-fast-io` 結果一致、さらに 20 断片＋先頭/中間スパースホールに対する `ext4_extent_extract_range`（スタック `inline_runs[8]` 維持／ヒープ昇格）および `--rw --rw-fast-io` VFS 読取検証 |
+| `test_direct_extent_deep_tree_and_holes` | RW＋RO Direct I/O 指定および `--ro-fast` / `--ro-std` (`enable_direct_io`) 排他拒否 (`-EINVAL`)、RW 自動無効、既定 RO（`--ro-fast`）での 8 断片・多段エクステント木 (`eh_depth >= 1`) 抽出＆スパース横断非アライン直読と `--ro-std` 結果一致、さらに 20 断片＋先頭/中間スパースホールに対する `ext4_extent_extract_range`（スタック `inline_runs[8]` 維持／ヒープ昇格）および `--rw-fast` VFS 読取検証 |
 | `test_extent_indirect_uninit_and_inline` | 既定 RO（RO Fast I/O ON）での従来型間接ブロック (`EXT4_STORAGE_INDIRECT`)、インラインデータ (`EXT4_INLINE_DATA_FL`)、未初期化エクステント (`is_uninit`) ゼロ埋め直読 |
 | `test_overlay_vfs_and_persistence` | Dirty ext4 の RO 下位マウント＋既定 RO Fast I/O 併用、Copy-up 書込・追記・再マウント永続性、ホワイトアウト (`.wh.*`)・不透過ディレクトリ、別 UUID イメージに対する `.wh.__ext4_lower_id` 拒否 (`-EINVAL`)、下位非破壊検証 |
 | `test_read_handle_cached_extents` | オープンハンドル (`ext4_file_handle_t.cached_extents`) 保持時のロックレス直読およびクローズ解放検証 |
