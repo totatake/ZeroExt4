@@ -1,4 +1,5 @@
 #include "overlay_vfs.h"
+#include "overlay_internal.h"
 #include "../common/ext4_errno.h"
 #include "../common/win_namespace.h"
 #include "../trace/perfetto_trace.h"
@@ -10,11 +11,6 @@
 
 #define OV_SYNTHETIC_INO_BASE 0x80000000U
 #define OV_INO_INIT_BUCKETS   256U
-#define OV_WHITEOUT_PREFIX    ".wh."
-#define OV_OPAQUE_NAME        ".wh.__dir_opaque"
-#define OV_OPAQUE_NAME_W      L".wh.__dir_opaque"
-#define OV_LOWER_ID_NAME      ".wh.__ext4_lower_id"
-#define OV_LOWER_ID_NAME_W    L".wh.__ext4_lower_id"
 
 typedef struct ov_ino_entry {
     ext2_ino_t           ino;
@@ -41,7 +37,7 @@ struct ext4_overlay_ctx {
     volatile LONG64  copyup_bytes;
 };
 
-static int win32_err_to_errno(DWORD err) {
+int overlay_win32_err_to_errno(DWORD err) {
     switch (err) {
     case ERROR_SUCCESS: return 0;
     case ERROR_FILE_NOT_FOUND:
@@ -170,7 +166,7 @@ static int ensure_dir_case_sensitive_w(const wchar_t *dir_w) {
                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                     NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (h == INVALID_HANDLE_VALUE) {
-        return win32_err_to_errno(GetLastError());
+        return overlay_win32_err_to_errno(GetLastError());
     }
     memset(&cs, 0, sizeof(cs));
     if (GetFileInformationByHandleEx(h, FileCaseSensitiveInfo, &cs, sizeof(cs)) &&
@@ -191,7 +187,7 @@ static int ensure_dir_case_sensitive_w(const wchar_t *dir_w) {
         ext4_log(EXT4_LOG_ERROR,
                  "Cannot open overlay directory '%ls' to enable NTFS case sensitivity (winerr=%lu).",
                  dir_w, (unsigned long)err);
-        return win32_err_to_errno(err);
+        return overlay_win32_err_to_errno(err);
     }
     cs.Flags = FILE_CS_FLAG_CASE_SENSITIVE_DIR;
     if (!SetFileInformationByHandle(h, FileCaseSensitiveInfo, &cs, sizeof(cs))) {
@@ -204,7 +200,7 @@ static int ensure_dir_case_sensitive_w(const wchar_t *dir_w) {
                  dir_w, (unsigned long)err);
         return (err == ERROR_NOT_SUPPORTED || err == ERROR_INVALID_FUNCTION)
                    ? -ENOTSUP
-                   : win32_err_to_errno(err);
+                   : overlay_win32_err_to_errno(err);
     }
     CloseHandle(h);
     return 0;
@@ -253,7 +249,7 @@ static int create_dir_recursive_w(const wchar_t *dir_w, const wchar_t *cs_root_w
                         if (!CreateDirectoryW(tmp, NULL)) {
                             DWORD err = GetLastError();
                             if (err != ERROR_ALREADY_EXISTS) {
-                                return win32_err_to_errno(err);
+                                return overlay_win32_err_to_errno(err);
                             }
                         } else {
                             created_now = 1;
@@ -296,7 +292,7 @@ static int create_marker_file_w(const wchar_t *path_w) {
                            NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
     int rc = 0;
     if (h == INVALID_HANDLE_VALUE) {
-        rc = win32_err_to_errno(GetLastError());
+        rc = overlay_win32_err_to_errno(GetLastError());
     } else {
         CloseHandle(h);
     }
@@ -307,47 +303,65 @@ static int create_marker_file_w(const wchar_t *path_w) {
     return rc;
 }
 
-static int delete_tree_w(const wchar_t *path_w) {
-    DWORD attrs = GetFileAttributesW(path_w);
+static int overlay_delete_tree_depth_w(const wchar_t *path_w, int depth, uint64_t *io_removed) {
+    DWORD attrs;
+    if (depth > OV_MAX_WALK_DEPTH) return -ELOOP;
+    attrs = GetFileAttributesW(path_w);
     if (attrs == INVALID_FILE_ATTRIBUTES) return 0;
     if (attrs & FILE_ATTRIBUTE_READONLY) {
         SetFileAttributesW(path_w, attrs & ~FILE_ATTRIBUTE_READONLY);
     }
     if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
-        if (!DeleteFileW(path_w)) return win32_err_to_errno(GetLastError());
+        if (!DeleteFileW(path_w)) return overlay_win32_err_to_errno(GetLastError());
+        if (io_removed) (*io_removed)++;
         return 0;
     }
 
-    {
-        wchar_t pattern[1040];
-        WIN32_FIND_DATAW fd;
+    /* Never descend into NTFS directory reparse points (junctions/symlinks). */
+    if (!(attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        typedef struct ov_del_frame {
+            wchar_t          pattern[1040];
+            wchar_t          child_w[1040];
+            WIN32_FIND_DATAW fd;
+        } ov_del_frame_t;
+        ov_del_frame_t *fr = (ov_del_frame_t *)calloc(1, sizeof(*fr));
         HANDLE hfind;
+        int rc = 0;
+        if (!fr) return -ENOMEM;
 
-        _snwprintf_s(pattern, _countof(pattern), _TRUNCATE, L"%ls\\*", path_w);
-        hfind = FindFirstFileW(pattern, &fd);
+        _snwprintf_s(fr->pattern, _countof(fr->pattern), _TRUNCATE, L"%ls\\*", path_w);
+        hfind = FindFirstFileW(fr->pattern, &fr->fd);
         if (hfind != INVALID_HANDLE_VALUE) {
             do {
-                if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) {
+                if (wcscmp(fr->fd.cFileName, L".") == 0 || wcscmp(fr->fd.cFileName, L"..") == 0) {
                     continue;
                 }
-                {
-                    wchar_t child[1040];
-                    _snwprintf_s(child, _countof(child), _TRUNCATE, L"%ls\\%ls", path_w, fd.cFileName);
-                    int rc = delete_tree_w(child);
-                    if (rc != 0) {
-                        FindClose(hfind);
-                        return rc;
-                    }
-                }
-            } while (FindNextFileW(hfind, &fd));
+                _snwprintf_s(fr->child_w, _countof(fr->child_w), _TRUNCATE, L"%ls\\%ls",
+                             path_w, fr->fd.cFileName);
+                rc = overlay_delete_tree_depth_w(fr->child_w, depth + 1, io_removed);
+                if (rc != 0) break;
+            } while (FindNextFileW(hfind, &fr->fd));
             FindClose(hfind);
+        } else {
+            DWORD err = GetLastError();
+            if (err != ERROR_NO_MORE_FILES && err != ERROR_FILE_NOT_FOUND) {
+                rc = overlay_win32_err_to_errno(err);
+            }
         }
+        free(fr);
+        if (rc != 0) return rc;
     }
 
     if (!RemoveDirectoryW(path_w)) {
-        return win32_err_to_errno(GetLastError());
+        return overlay_win32_err_to_errno(GetLastError());
     }
+    if (io_removed) (*io_removed)++;
     return 0;
+}
+
+int overlay_delete_tree_w(const wchar_t *path_w, uint64_t *io_removed) {
+    if (!path_w || !path_w[0]) return -EINVAL;
+    return overlay_delete_tree_depth_w(path_w, 0, io_removed);
 }
 
 /* ---- Bidirectional O(1) inode <-> path registry ---- */
@@ -579,7 +593,7 @@ static int overlay_get_upper_actual_leaf(const wchar_t *upper_path_w, char *out_
     out_leaf[0] = '\0';
     hfind = FindFirstFileW(upper_path_w, &fd);
     if (hfind == INVALID_HANDLE_VALUE) {
-        return win32_err_to_errno(GetLastError());
+        return overlay_win32_err_to_errno(GetLastError());
     }
     FindClose(hfind);
     if (ext4_wide_to_utf8(fd.cFileName, out_leaf, out_leaf_sz) != 0) {
@@ -945,7 +959,7 @@ static int ensure_upper_copy(ext4_vfs_ctx_t *ctx, const char *norm_path, ov_reso
     if (res->is_dir) {
         if (!CreateDirectoryW(res->upper_path_w, NULL)) {
             DWORD err = GetLastError();
-            if (err != ERROR_ALREADY_EXISTS) return win32_err_to_errno(err);
+            if (err != ERROR_ALREADY_EXISTS) return overlay_win32_err_to_errno(err);
         }
         if (ov->case_sensitive) {
             rc = ensure_dir_case_sensitive_w(res->upper_path_w);
@@ -970,7 +984,7 @@ static int ensure_upper_copy(ext4_vfs_ctx_t *ctx, const char *norm_path, ov_reso
 
         hf = CreateFileW(tmp_w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (hf == INVALID_HANDLE_VALUE) {
-            rc = win32_err_to_errno(GetLastError());
+            rc = overlay_win32_err_to_errno(GetLastError());
             if (_zt0) {
                 ztrace_record_complete("overlay", "overlay_copy_up", _zt0, ztrace_now_qpc() - _zt0,
                                        total, 0, (int64_t)rc, ZTRACE_ARGS_OVERLAY);
@@ -998,7 +1012,7 @@ static int ensure_upper_copy(ext4_vfs_ctx_t *ctx, const char *norm_path, ov_reso
             if (rc != 0) break;
             if (got == 0) break;
             if (!WriteFile(hf, buf, got, &put, NULL) || put != got) {
-                rc = win32_err_to_errno(GetLastError());
+                rc = overlay_win32_err_to_errno(GetLastError());
                 break;
             }
             off += got;
@@ -1025,7 +1039,7 @@ static int ensure_upper_copy(ext4_vfs_ctx_t *ctx, const char *norm_path, ov_reso
         if (!MoveFileExW(tmp_w, res->upper_path_w, MOVEFILE_REPLACE_EXISTING)) {
             DWORD err = GetLastError();
             DeleteFileW(tmp_w);
-            rc = win32_err_to_errno(err);
+            rc = overlay_win32_err_to_errno(err);
             if (_zt0) {
                 ztrace_record_complete("overlay", "overlay_copy_up", _zt0, ztrace_now_qpc() - _zt0,
                                        total, 0, (int64_t)rc, ZTRACE_ARGS_OVERLAY);
@@ -1080,7 +1094,7 @@ static int is_dir_case_sensitive_readonly_w(const wchar_t *dir_w) {
     return (ok && (cs.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR)) ? 1 : 0;
 }
 
-static int normalize_upper_dir_w(const char *upper_dir_utf8, wchar_t *out_full_w, size_t out_cch, int *out_is_file) {
+int overlay_normalize_upper_dir_w(const char *upper_dir_utf8, wchar_t *out_full_w, size_t out_cch, int *out_is_file) {
     wchar_t wdir[1024];
     DWORD full_len;
     size_t len;
@@ -1143,7 +1157,7 @@ static int parse_strict_u32(const char *s, uint32_t *out) {
     return 0;
 }
 
-static void build_lower_identity_from_ctx(const ext4_vfs_ctx_t *lower_ctx, overlay_lower_identity_t *out) {
+void overlay_build_lower_identity_from_ctx(const ext4_vfs_ctx_t *lower_ctx, overlay_lower_identity_t *out) {
     memset(out, 0, sizeof(*out));
     if (!lower_ctx || !lower_ctx->fs || !lower_ctx->fs->super) return;
     const __u8 *u = lower_ctx->fs->super->s_uuid;
@@ -1394,7 +1408,7 @@ void overlay_check_upper_dir(const char *upper_dir_utf8,
         overlay_format_lower_id_v2(expected, out->expected_id, sizeof(out->expected_id));
     }
 
-    if (normalize_upper_dir_w(upper_dir_utf8, full_w, _countof(full_w), &is_file) != 0) {
+    if (overlay_normalize_upper_dir_w(upper_dir_utf8, full_w, _countof(full_w), &is_file) != 0) {
         out->status = OV_UPPER_INVALID_PATH;
         out->can_mount = 0;
         strcpy_s(out->reason, sizeof(out->reason),
@@ -1547,13 +1561,13 @@ static int write_lower_id_marker_w(const wchar_t *dir_w, const char *marker_str)
     hw = CreateFileW(id_w, GENERIC_WRITE, FILE_SHARE_READ,
                      NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
     if (hw == INVALID_HANDLE_VALUE) {
-        return win32_err_to_errno(GetLastError());
+        return overlay_win32_err_to_errno(GetLastError());
     }
     ok = WriteFile(hw, marker_str, len, &put, NULL);
     DWORD err = ok ? 0 : GetLastError();
     CloseHandle(hw);
     if (!ok || put != len) {
-        return err ? win32_err_to_errno(err) : -EIO;
+        return err ? overlay_win32_err_to_errno(err) : -EIO;
     }
     return 0;
 }
@@ -1573,11 +1587,11 @@ int overlay_vfs_create(ext4_vfs_ctx_t *lower_ctx, const char *upper_dir_utf8,
     if (!upper_dir_utf8 || !upper_dir_utf8[0] || !out_ov) return -EINVAL;
     *out_ov = NULL;
 
-    rc = normalize_upper_dir_w(upper_dir_utf8, full_w, _countof(full_w), &is_file);
+    rc = overlay_normalize_upper_dir_w(upper_dir_utf8, full_w, _countof(full_w), &is_file);
     if (rc != 0) return rc;
 
     case_sensitive = (lower_ctx && !lower_ctx->case_insensitive) ? 1 : 0;
-    build_lower_identity_from_ctx(lower_ctx, &lower_id);
+    overlay_build_lower_identity_from_ctx(lower_ctx, &lower_id);
     if (lower_ctx && lower_ctx->fs && lower_ctx->fs->super) {
         overlay_check_upper_dir(upper_dir_utf8, &lower_id, &chk);
         if (!chk.can_mount) {
@@ -1730,7 +1744,7 @@ int overlay_vfs_set_times(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, uint32_t win_attr
                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                          NULL, OPEN_EXISTING, flags, NULL);
         if (hf == INVALID_HANDLE_VALUE) {
-            rc = win32_err_to_errno(GetLastError());
+            rc = overlay_win32_err_to_errno(GetLastError());
         } else {
             FILETIME ct = u64_to_ft(ctime_ft);
             FILETIME at = u64_to_ft(atime_ft);
@@ -1843,7 +1857,7 @@ typedef struct ov_lower_readdir_ctx {
     int             stopped;
 } ov_lower_readdir_ctx_t;
 
-static void join_child_norm(const char *parent_norm, const char *name, char *out, size_t out_sz) {
+void overlay_join_child_norm(const char *parent_norm, const char *name, char *out, size_t out_sz) {
     if (strcmp(parent_norm, "/") == 0) {
         _snprintf_s(out, out_sz, _TRUNCATE, "/%s", name);
     } else {
@@ -1862,7 +1876,7 @@ static int ov_lower_readdir_cb(const char *name, const ext4_stat_t *st, void *us
     if (ov_name_list_contains(lrc->ctx, lrc->whiteouts, name)) return 0;
     if (ov_name_list_contains(lrc->ctx, lrc->seen_upper, name)) return 0;
 
-    join_child_norm(lrc->dir_norm, name, child_norm, sizeof(child_norm));
+    overlay_join_child_norm(lrc->dir_norm, name, child_norm, sizeof(child_norm));
     adjusted = *st;
     adjusted.ino = overlay_assign_ino(lrc->ctx, child_norm, st->ino);
     if (lrc->ctx->read_only) {
@@ -1951,7 +1965,7 @@ int overlay_vfs_readdir(ext4_vfs_ctx_t *ctx, ext2_ino_t dir_ino, ext4_readdir_cb
                     ext4_stat_t cst;
                     ext2_ino_t lower_child_ino = 0;
 
-                    join_child_norm(dir_norm, utf8_name, child_norm, sizeof(child_norm));
+                    overlay_join_child_norm(dir_norm, utf8_name, child_norm, sizeof(child_norm));
                     _snwprintf_s(child_w, _countof(child_w), _TRUNCATE, L"%ls\\%ls",
                                  res.upper_path_w, fd.cFileName);
                     if (res.lower_scope_active && res.in_lower &&
@@ -2053,11 +2067,11 @@ int overlay_vfs_read(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, void *buf, uint64_t of
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                 NULL, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, NULL);
         if (hf == INVALID_HANDLE_VALUE) {
-            urc = win32_err_to_errno(GetLastError());
+            urc = overlay_win32_err_to_errno(GetLastError());
         } else {
             LARGE_INTEGER fsz;
             if (!GetFileSizeEx(hf, &fsz)) {
-                urc = win32_err_to_errno(GetLastError());
+                urc = overlay_win32_err_to_errno(GetLastError());
             } else if (offset < (uint64_t)fsz.QuadPart) {
                 uint64_t avail = (uint64_t)fsz.QuadPart - offset;
                 DWORD want = (avail < length) ? (DWORD)avail : length;
@@ -2068,7 +2082,7 @@ int overlay_vfs_read(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, void *buf, uint64_t of
                 if (!ReadFile(hf, buf, want, &got_bytes, &ovp)) {
                     DWORD err = GetLastError();
                     if (err != ERROR_HANDLE_EOF) {
-                        urc = win32_err_to_errno(err);
+                        urc = overlay_win32_err_to_errno(err);
                     }
                 }
             }
@@ -2111,7 +2125,7 @@ int overlay_vfs_write(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, const void *buf, uint
                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                     NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
             if (hf == INVALID_HANDLE_VALUE) {
-                rc = win32_err_to_errno(GetLastError());
+                rc = overlay_win32_err_to_errno(GetLastError());
             } else {
                 LARGE_INTEGER cur_sz;
                 uint64_t write_off = offset;
@@ -2128,7 +2142,7 @@ int overlay_vfs_write(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, const void *buf, uint
                     ovp.Offset = (DWORD)(write_off & 0xFFFFFFFFULL);
                     ovp.OffsetHigh = (DWORD)(write_off >> 32);
                     if (!WriteFile(hf, buf, length, &put, &ovp)) {
-                        rc = win32_err_to_errno(GetLastError());
+                        rc = overlay_win32_err_to_errno(GetLastError());
                     } else {
                         *out_written = put;
                     }
@@ -2197,7 +2211,7 @@ int overlay_vfs_create_file(ext4_vfs_ctx_t *ctx, const char *path, int is_dir, u
 
     if (is_dir) {
         if (!CreateDirectoryW(target_res.upper_path_w, NULL)) {
-            rc = win32_err_to_errno(GetLastError());
+            rc = overlay_win32_err_to_errno(GetLastError());
             goto out_unlock;
         }
         if (ctx->overlay->case_sensitive) {
@@ -2226,7 +2240,7 @@ int overlay_vfs_create_file(ext4_vfs_ctx_t *ctx, const char *path, int is_dir, u
                                 FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                                 CREATE_NEW, attrs, NULL);
         if (hf == INVALID_HANDLE_VALUE) {
-            rc = win32_err_to_errno(GetLastError());
+            rc = overlay_win32_err_to_errno(GetLastError());
             goto out_unlock;
         }
         CloseHandle(hf);
@@ -2312,7 +2326,7 @@ int overlay_vfs_unlink(ext4_vfs_ctx_t *ctx, const char *path) {
     if (rc != 0) goto out_unlock;
 
     if (res.in_upper) {
-        rc = delete_tree_w(res.upper_path_w);
+        rc = overlay_delete_tree_w(res.upper_path_w, NULL);
         if (rc != 0) goto out_unlock;
     }
 
@@ -2335,8 +2349,6 @@ out_unlock:
     LeaveCriticalSection(&ctx->overlay->mut_cs);
     return rc;
 }
-
-static int copy_lower_tree_to_upper(ext4_vfs_ctx_t *ctx, const char *norm_dir);
 
 typedef struct ov_tree_child {
     char     name[EXT2_NAME_LEN + 1];
@@ -2414,7 +2426,7 @@ static int measure_lower_tree_copyup(ext4_vfs_ctx_t *ctx, const char *norm_dir, 
             rc = -ENOMEM;
             break;
         }
-        join_child_norm(norm_dir, children.items[i].name, child_norm, sizeof(child_norm));
+        overlay_join_child_norm(norm_dir, children.items[i].name, child_norm, sizeof(child_norm));
         rc = overlay_resolve(ctx, child_norm, NULL, 0, cres);
         if (rc == 0 && cres->exists) {
             if (cres->is_dir) {
@@ -2473,7 +2485,7 @@ static int copy_lower_tree_to_upper_depth(ext4_vfs_ctx_t *ctx, const char *norm_
             rc = -ENOMEM;
             break;
         }
-        join_child_norm(norm_dir, children.items[i].name, child_norm, sizeof(child_norm));
+        overlay_join_child_norm(norm_dir, children.items[i].name, child_norm, sizeof(child_norm));
         if (children.items[i].is_dir) {
             rc = ensure_upper_copy(ctx, child_norm, cres);
             if (rc == -ENOENT) {
@@ -2596,7 +2608,7 @@ int overlay_vfs_rename(ext4_vfs_ctx_t *ctx, const char *old_path, const char *ne
             if (chk.has_entry) { rc = -ENOTEMPTY; goto out_unlock; }
         }
         if (new_res->in_upper) {
-            rc = delete_tree_w(new_res->upper_path_w);
+            rc = overlay_delete_tree_w(new_res->upper_path_w, NULL);
             if (rc != 0) goto out_unlock;
         }
     }
@@ -2629,7 +2641,7 @@ int overlay_vfs_rename(ext4_vfs_ctx_t *ctx, const char *old_path, const char *ne
         }
         rc = copy_lower_tree_to_upper_depth(ctx, old_norm, 0);
         if (rc != 0 && !had_upper_before) {
-            delete_tree_w(old_res->upper_path_w);
+            overlay_delete_tree_w(old_res->upper_path_w, NULL);
         }
     } else {
         rc = ensure_upper_copy(ctx, old_norm, old_res);
@@ -2647,7 +2659,7 @@ int overlay_vfs_rename(ext4_vfs_ctx_t *ctx, const char *old_path, const char *ne
     {
         DWORD move_flags = (old_res->is_dir || is_case_only_ci) ? 0 : MOVEFILE_REPLACE_EXISTING;
         if (!MoveFileExW(old_res->upper_path_w, new_res->upper_path_w, move_flags)) {
-            rc = win32_err_to_errno(GetLastError());
+            rc = overlay_win32_err_to_errno(GetLastError());
             goto out_unlock;
         }
     }
@@ -2706,12 +2718,12 @@ int overlay_vfs_truncate(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, uint64_t new_size)
                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                     NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
             if (hf == INVALID_HANDLE_VALUE) {
-                rc = win32_err_to_errno(GetLastError());
+                rc = overlay_win32_err_to_errno(GetLastError());
             } else {
                 LARGE_INTEGER li;
                 li.QuadPart = (LONGLONG)new_size;
                 if (!SetFilePointerEx(hf, li, NULL, FILE_BEGIN) || !SetEndOfFile(hf)) {
-                    rc = win32_err_to_errno(GetLastError());
+                    rc = overlay_win32_err_to_errno(GetLastError());
                 }
                 CloseHandle(hf);
             }

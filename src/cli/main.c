@@ -1808,25 +1808,6 @@ static void print_overlay_summary_json(const overlay_diff_summary_t *s) {
     printf("}");
 }
 
-static void build_lower_identity_from_vfs(const ext4_vfs_ctx_t *ctx, int case_sensitive,
-                                          overlay_lower_identity_t *out) {
-    memset(out, 0, sizeof(*out));
-    if (!ctx || !ctx->fs || !ctx->fs->super) return;
-    const __u8 *u = ctx->fs->super->s_uuid;
-    _snprintf_s(out->fs_uuid, sizeof(out->fs_uuid), _TRUNCATE,
-                "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
-                u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
-                u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
-    out->blocks_count = (uint64_t)ext2fs_blocks_count(ctx->fs->super);
-    out->block_size = (uint32_t)ctx->fs->blocksize;
-    strcpy_s(out->partition_uuid, sizeof(out->partition_uuid), ctx->partition_uuid);
-    out->partition_offset = ctx->partition_offset;
-    out->partition_size = (ctx->partition_size > 0)
-                              ? ctx->partition_size
-                              : (out->blocks_count * (uint64_t)out->block_size);
-    out->case_sensitive = case_sensitive ? 1 : 0;
-}
-
 static int cmd_overlay(int argc, char **argv) {
     if (argc < 3 || has_flag(argc, argv, "--help") || has_flag(argc, argv, "-h")) {
         print_usage();
@@ -1888,7 +1869,7 @@ static int cmd_overlay(int argc, char **argv) {
             fprintf(stderr, "Failed to open lower ext4 source '%s' (err=%d).\n", lower_src, mrc);
             return 1;
         }
-        build_lower_identity_from_vfs(lower_ctx, case_sensitive, &lower_id);
+        overlay_build_lower_identity_from_ctx(lower_ctx, &lower_id);
         expected_ptr = &lower_id;
     }
 

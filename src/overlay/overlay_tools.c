@@ -1,4 +1,5 @@
 #include "overlay_tools.h"
+#include "overlay_internal.h"
 #include "../common/ext4_errno.h"
 #include "../common/win_namespace.h"
 #include <errno.h>
@@ -6,62 +7,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define OV_TOOLS_LOWER_ID_NAME_W  L".wh.__ext4_lower_id"
-#define OV_TOOLS_OPAQUE_NAME      ".wh.__dir_opaque"
-#define OV_TOOLS_OPAQUE_NAME_W    L".wh.__dir_opaque"
-#define OV_TOOLS_WHITEOUT_PREFIX  ".wh."
-#define OV_TOOLS_MAX_WALK_DEPTH   128
-
-static int tools_win32_err_to_errno(DWORD err) {
-    switch (err) {
-    case ERROR_SUCCESS: return 0;
-    case ERROR_FILE_NOT_FOUND:
-    case ERROR_PATH_NOT_FOUND:
-    case ERROR_NO_MORE_FILES: return -ENOENT;
-    case ERROR_ACCESS_DENIED:
-    case ERROR_SHARING_VIOLATION: return -EACCES;
-    case ERROR_DIR_NOT_EMPTY: return -ENOTEMPTY;
-    case ERROR_DIRECTORY: return -ENOTDIR;
-    case ERROR_DISK_FULL:
-    case ERROR_HANDLE_DISK_FULL: return -ENOSPC;
-    case ERROR_INVALID_NAME:
-    case ERROR_BAD_PATHNAME: return -EINVAL;
-    default: return -EIO;
-    }
-}
-
 static uint64_t filetime_to_unix_sec(const FILETIME *ft) {
     ULARGE_INTEGER ui;
     ui.LowPart = ft->dwLowDateTime;
     ui.HighPart = ft->dwHighDateTime;
     if (ui.QuadPart < 116444736000000000ULL) return 0;
     return (ui.QuadPart - 116444736000000000ULL) / 10000000ULL;
-}
-
-static int normalize_dir_full_w(const char *dir_utf8, wchar_t *out_w, size_t out_cch) {
-    wchar_t wdir[1024];
-    DWORD full_len;
-    size_t len;
-    if (!dir_utf8 || !dir_utf8[0] || !out_w || out_cch == 0) return -EINVAL;
-    if (ext4_utf8_to_wide(dir_utf8, wdir, _countof(wdir)) != 0) return -EINVAL;
-    full_len = GetFullPathNameW(wdir, (DWORD)out_cch, out_w, NULL);
-    if (full_len == 0 || full_len >= out_cch) return -EINVAL;
-    len = wcslen(out_w);
-    while (len > 3 && (out_w[len - 1] == L'\\' || out_w[len - 1] == L'/')) {
-        out_w[--len] = L'\0';
-    }
-    if (len == 3 && out_w[1] == L':' && (out_w[2] == L'\\' || out_w[2] == L'/')) {
-        return -EINVAL;
-    }
-    return 0;
-}
-
-static void join_logical_child(const char *parent_norm, const char *leaf, char *out, size_t out_sz) {
-    if (strcmp(parent_norm, "/") == 0) {
-        _snprintf_s(out, out_sz, _TRUNCATE, "/%s", leaf);
-    } else {
-        _snprintf_s(out, out_sz, _TRUNCATE, "%s/%s", parent_norm, leaf);
-    }
 }
 
 static int is_temp_copyup_name(const char *name) {
@@ -177,12 +128,12 @@ static int scan_upper_recursive(const wchar_t *dir_w, const char *dir_norm, int 
     int cur_dir_opaque = opaque_ancestor;
     int rc = 0;
 
-    if (depth > OV_TOOLS_MAX_WALK_DEPTH) return -ELOOP;
+    if (depth > OV_MAX_WALK_DEPTH) return -ELOOP;
     fr = (ov_walk_frame_t *)calloc(1, sizeof(*fr));
     if (!fr) return -ENOMEM;
 
     /* Check whether this directory itself is marked opaque */
-    _snwprintf_s(fr->child_w, _countof(fr->child_w), _TRUNCATE, L"%ls\\%ls", dir_w, OV_TOOLS_OPAQUE_NAME_W);
+    _snwprintf_s(fr->child_w, _countof(fr->child_w), _TRUNCATE, L"%ls\\%ls", dir_w, OV_OPAQUE_NAME_W);
     if (GetFileAttributesW(fr->child_w) != INVALID_FILE_ATTRIBUTES) {
         cur_dir_opaque = 1;
     }
@@ -192,7 +143,7 @@ static int scan_upper_recursive(const wchar_t *dir_w, const char *dir_norm, int 
     if (hfind == INVALID_HANDLE_VALUE) {
         DWORD err = GetLastError();
         free(fr);
-        return (err == ERROR_NO_MORE_FILES) ? 0 : tools_win32_err_to_errno(err);
+        return (err == ERROR_NO_MORE_FILES) ? 0 : overlay_win32_err_to_errno(err);
     }
 
     do {
@@ -205,7 +156,7 @@ static int scan_upper_recursive(const wchar_t *dir_w, const char *dir_norm, int 
         if (wcscmp(fr->fd.cFileName, L".") == 0 || wcscmp(fr->fd.cFileName, L"..") == 0) {
             continue;
         }
-        if (depth == 0 && wcscmp(fr->fd.cFileName, OV_TOOLS_LOWER_ID_NAME_W) == 0) {
+        if (depth == 0 && wcscmp(fr->fd.cFileName, OV_LOWER_ID_NAME_W) == 0) {
             continue;
         }
         if (ext4_wide_to_utf8(fr->fd.cFileName, leaf, sizeof(leaf)) != 0) {
@@ -220,7 +171,7 @@ static int scan_upper_recursive(const wchar_t *dir_w, const char *dir_norm, int 
         fsize = is_dir ? 0ULL : (((uint64_t)fr->fd.nFileSizeHigh << 32) | (uint64_t)fr->fd.nFileSizeLow);
         mtime_unix = filetime_to_unix_sec(&fr->fd.ftLastWriteTime);
 
-        if (strcmp(leaf, OV_TOOLS_OPAQUE_NAME) == 0) {
+        if (strcmp(leaf, OV_OPAQUE_NAME) == 0) {
             rep->summary.opaque_dir_count++;
             if (collect_entries) {
                 uint32_t o_uid = 0, o_gid = 0, o_mode = 0040755U;
@@ -232,10 +183,10 @@ static int scan_upper_recursive(const wchar_t *dir_w, const char *dir_norm, int 
             continue;
         }
 
-        if (strncmp(leaf, OV_TOOLS_WHITEOUT_PREFIX, 4) == 0) {
+        if (strncmp(leaf, OV_WHITEOUT_PREFIX, 4) == 0) {
             const char *target_leaf = leaf + 4;
             if (target_leaf[0] != '\0') {
-                join_logical_child(dir_norm, target_leaf, child_norm, sizeof(child_norm));
+                overlay_join_child_norm(dir_norm, target_leaf, child_norm, sizeof(child_norm));
                 rep->summary.deleted_count++;
                 if (collect_entries) {
                     rc = diff_report_add_entry(rep, OV_DIFF_DELETED, child_norm, 0, 0, 0, 0, 0, mtime_unix);
@@ -245,7 +196,7 @@ static int scan_upper_recursive(const wchar_t *dir_w, const char *dir_norm, int 
             continue;
         }
 
-        join_logical_child(dir_norm, leaf, child_norm, sizeof(child_norm));
+        overlay_join_child_norm(dir_norm, leaf, child_norm, sizeof(child_norm));
         if (is_dir) {
             rep->summary.dir_count++;
         } else {
@@ -308,7 +259,7 @@ int overlay_tools_scan_ex(const char *upper_dir_utf8,
     memset(out_report, 0, sizeof(*out_report));
 
     overlay_check_upper_dir(upper_dir_utf8, expected_opt, &out_report->upper_check);
-    rc = normalize_dir_full_w(upper_dir_utf8, full_w, _countof(full_w));
+    rc = overlay_normalize_upper_dir_w(upper_dir_utf8, full_w, _countof(full_w), NULL);
     if (rc != 0) return rc;
 
     attrs = GetFileAttributesW(full_w);
@@ -374,7 +325,7 @@ static int validate_upper_recursive(const wchar_t *dir_w, const char *dir_norm,
     HANDLE hfind;
     int rc = 0;
 
-    if (depth > OV_TOOLS_MAX_WALK_DEPTH) {
+    if (depth > OV_MAX_WALK_DEPTH) {
         return validate_add_issue(rep, "error", "max_depth_exceeded", dir_norm,
                                   "Upperdir directory nesting exceeds maximum depth.");
     }
@@ -387,7 +338,7 @@ static int validate_upper_recursive(const wchar_t *dir_w, const char *dir_norm,
     if (hfind == INVALID_HANDLE_VALUE) {
         DWORD err = GetLastError();
         free(fr);
-        return (err == ERROR_NO_MORE_FILES) ? 0 : tools_win32_err_to_errno(err);
+        return (err == ERROR_NO_MORE_FILES) ? 0 : overlay_win32_err_to_errno(err);
     }
 
     do {
@@ -398,7 +349,7 @@ static int validate_upper_recursive(const wchar_t *dir_w, const char *dir_norm,
         if (wcscmp(fr->fd.cFileName, L".") == 0 || wcscmp(fr->fd.cFileName, L"..") == 0) {
             continue;
         }
-        if (depth == 0 && wcscmp(fr->fd.cFileName, OV_TOOLS_LOWER_ID_NAME_W) == 0) {
+        if (depth == 0 && wcscmp(fr->fd.cFileName, OV_LOWER_ID_NAME_W) == 0) {
             continue;
         }
         if (ext4_wide_to_utf8(fr->fd.cFileName, leaf, sizeof(leaf)) != 0) {
@@ -408,7 +359,7 @@ static int validate_upper_recursive(const wchar_t *dir_w, const char *dir_norm,
             continue;
         }
 
-        join_logical_child(dir_norm, leaf, child_norm, sizeof(child_norm));
+        overlay_join_child_norm(dir_norm, leaf, child_norm, sizeof(child_norm));
         _snwprintf_s(fr->child_w, _countof(fr->child_w), _TRUNCATE, L"%ls\\%ls", dir_w, fr->fd.cFileName);
         is_dir = (fr->fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
 
@@ -425,7 +376,7 @@ static int validate_upper_recursive(const wchar_t *dir_w, const char *dir_norm,
             continue;
         }
 
-        if (strcmp(leaf, OV_TOOLS_OPAQUE_NAME) == 0) {
+        if (strcmp(leaf, OV_OPAQUE_NAME) == 0) {
             if (is_dir) {
                 rc = validate_add_issue(rep, "error", "invalid_opaque_marker", child_norm,
                                         "Opaque marker .wh.__dir_opaque must be a regular file, not a directory.");
@@ -434,7 +385,7 @@ static int validate_upper_recursive(const wchar_t *dir_w, const char *dir_norm,
             continue;
         }
 
-        if (strncmp(leaf, OV_TOOLS_WHITEOUT_PREFIX, 4) == 0) {
+        if (strncmp(leaf, OV_WHITEOUT_PREFIX, 4) == 0) {
             const char *target_leaf = leaf + 4;
             if (target_leaf[0] == '\0') {
                 rc = validate_add_issue(rep, "error", "invalid_whiteout", child_norm,
@@ -451,7 +402,7 @@ static int validate_upper_recursive(const wchar_t *dir_w, const char *dir_norm,
             if (lower_ctx) {
                 char logical_target[1024];
                 ext4_stat_t lst;
-                join_logical_child(dir_norm, target_leaf, logical_target, sizeof(logical_target));
+                overlay_join_child_norm(dir_norm, target_leaf, logical_target, sizeof(logical_target));
                 if (ext4_vfs_lower_stat(lower_ctx, logical_target, &lst) != 0) {
                     rc = validate_add_issue(rep, "warn", "orphan_whiteout", logical_target,
                                             "Whiteout entry has no matching object in lower ext4 filesystem.");
@@ -497,12 +448,20 @@ int overlay_tools_validate(const char *upper_dir_utf8,
     memset(out_report, 0, sizeof(*out_report));
 
     overlay_check_upper_dir(upper_dir_utf8, expected_opt, &out_report->upper_check);
-    rc = normalize_dir_full_w(upper_dir_utf8, full_w, _countof(full_w));
-    if (rc != 0) {
-        validate_add_issue(out_report, "error", "invalid_upper_path", upper_dir_utf8,
-                           out_report->upper_check.reason);
-        out_report->valid = 0;
-        return 0;
+    {
+        int is_file = 0;
+        rc = overlay_normalize_upper_dir_w(upper_dir_utf8, full_w, _countof(full_w), &is_file);
+        if (rc != 0) {
+            if (is_file) {
+                validate_add_issue(out_report, "error", "not_a_directory", upper_dir_utf8,
+                                   "Specified upperdir path is not a directory.");
+            } else {
+                validate_add_issue(out_report, "error", "invalid_upper_path", upper_dir_utf8,
+                                   out_report->upper_check.reason);
+            }
+            out_report->valid = 0;
+            return 0;
+        }
     }
 
     attrs = GetFileAttributesW(full_w);
@@ -797,7 +756,7 @@ int overlay_tools_export_tar_ex(const char *upper_dir_utf8,
     if (!upper_dir_utf8 || !output_tar_utf8 || !output_tar_utf8[0]) return -EINVAL;
     if (out_summary) memset(out_summary, 0, sizeof(*out_summary));
 
-    rc = normalize_dir_full_w(upper_dir_utf8, upper_w, _countof(upper_w));
+    rc = overlay_normalize_upper_dir_w(upper_dir_utf8, upper_w, _countof(upper_w), NULL);
     if (rc != 0) return rc;
     if (ext4_utf8_to_wide(output_tar_utf8, out_w, _countof(out_w)) != 0) return -EINVAL;
 
@@ -865,12 +824,12 @@ int overlay_tools_export_tar_ex(const char *upper_dir_utf8,
                 hf = CreateFileW(src_w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                  NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
                 if (hf == INVALID_HANDLE_VALUE) {
-                    rc = tools_win32_err_to_errno(GetLastError());
+                    rc = overlay_win32_err_to_errno(GetLastError());
                     break;
                 }
                 if (!GetFileSizeEx(hf, &fsz)) {
                     CloseHandle(hf);
-                    rc = tools_win32_err_to_errno(GetLastError());
+                    rc = overlay_win32_err_to_errno(GetLastError());
                     break;
                 }
                 remaining = (uint64_t)fsz.QuadPart;
@@ -932,49 +891,6 @@ int overlay_tools_export_tar(const char *upper_dir_utf8,
     return overlay_tools_export_tar_ex(upper_dir_utf8, lower_ctx_opt, expected_opt, NULL, output_tar_utf8, out_summary);
 }
 
-static int reset_delete_tree_w(const wchar_t *path_w, uint64_t *io_removed) {
-    DWORD attrs = GetFileAttributesW(path_w);
-    if (attrs == INVALID_FILE_ATTRIBUTES) return 0;
-    if (attrs & FILE_ATTRIBUTE_READONLY) {
-        SetFileAttributesW(path_w, attrs & ~FILE_ATTRIBUTE_READONLY);
-    }
-    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
-        if (!DeleteFileW(path_w)) return tools_win32_err_to_errno(GetLastError());
-        if (io_removed) (*io_removed)++;
-        return 0;
-    }
-
-    {
-        ov_walk_frame_t *fr = (ov_walk_frame_t *)calloc(1, sizeof(*fr));
-        HANDLE hfind;
-        int rc = 0;
-        if (!fr) return -ENOMEM;
-
-        _snwprintf_s(fr->pattern, _countof(fr->pattern), _TRUNCATE, L"%ls\\*", path_w);
-        hfind = FindFirstFileW(fr->pattern, &fr->fd);
-        if (hfind != INVALID_HANDLE_VALUE) {
-            do {
-                if (wcscmp(fr->fd.cFileName, L".") == 0 || wcscmp(fr->fd.cFileName, L"..") == 0) {
-                    continue;
-                }
-                _snwprintf_s(fr->child_w, _countof(fr->child_w), _TRUNCATE, L"%ls\\%ls",
-                             path_w, fr->fd.cFileName);
-                rc = reset_delete_tree_w(fr->child_w, io_removed);
-                if (rc != 0) break;
-            } while (FindNextFileW(hfind, &fr->fd));
-            FindClose(hfind);
-        }
-        free(fr);
-        if (rc != 0) return rc;
-    }
-
-    if (!RemoveDirectoryW(path_w)) {
-        return tools_win32_err_to_errno(GetLastError());
-    }
-    if (io_removed) (*io_removed)++;
-    return 0;
-}
-
 int overlay_tools_reset_upper(const char *upper_dir_utf8,
                               int keep_marker,
                               uint64_t *out_removed_entries) {
@@ -989,7 +905,7 @@ int overlay_tools_reset_upper(const char *upper_dir_utf8,
     if (out_removed_entries) *out_removed_entries = 0;
     if (!upper_dir_utf8 || !upper_dir_utf8[0]) return -EINVAL;
 
-    rc = normalize_dir_full_w(upper_dir_utf8, full_w, _countof(full_w));
+    rc = overlay_normalize_upper_dir_w(upper_dir_utf8, full_w, _countof(full_w), NULL);
     if (rc != 0) return rc;
 
     attrs = GetFileAttributesW(full_w);
@@ -1012,7 +928,7 @@ int overlay_tools_reset_upper(const char *upper_dir_utf8,
     if (hfind == INVALID_HANDLE_VALUE) {
         DWORD err = GetLastError();
         free(fr);
-        return (err == ERROR_NO_MORE_FILES) ? 0 : tools_win32_err_to_errno(err);
+        return (err == ERROR_NO_MORE_FILES) ? 0 : overlay_win32_err_to_errno(err);
     }
 
     rc = 0;
@@ -1020,11 +936,11 @@ int overlay_tools_reset_upper(const char *upper_dir_utf8,
         if (wcscmp(fr->fd.cFileName, L".") == 0 || wcscmp(fr->fd.cFileName, L"..") == 0) {
             continue;
         }
-        if (keep_marker && wcscmp(fr->fd.cFileName, OV_TOOLS_LOWER_ID_NAME_W) == 0) {
+        if (keep_marker && wcscmp(fr->fd.cFileName, OV_LOWER_ID_NAME_W) == 0) {
             continue;
         }
         _snwprintf_s(fr->child_w, _countof(fr->child_w), _TRUNCATE, L"%ls\\%ls", full_w, fr->fd.cFileName);
-        rc = reset_delete_tree_w(fr->child_w, &removed);
+        rc = overlay_delete_tree_w(fr->child_w, &removed);
         if (rc != 0) break;
     } while (FindNextFileW(hfind, &fr->fd));
 

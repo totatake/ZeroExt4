@@ -42,6 +42,7 @@ typedef struct overlay_upper_check {
     char                   reason[256];
 } overlay_upper_check_t;
 
+void overlay_build_lower_identity_from_ctx(const ext4_vfs_ctx_t *lower_ctx, overlay_lower_identity_t *out);
 void overlay_format_lower_id_v2(const overlay_lower_identity_t *id, char *out, size_t out_sz);
 void overlay_check_upper_dir(const char *upper_dir_utf8,
                              const overlay_lower_identity_t *expected,
