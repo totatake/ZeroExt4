@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-06
+
+### Fixed
+- Fixed `ext4_evaluate_mount_advice()` (`src/disk/superblock_probe.c`) leaving `mount_advice.rw_reason` empty on `EXT4_FEATURE_RO_COMPAT_BIGALLOC` volumes, and strengthened `test_space_calculation_and_rw_feature_gates` (`tests/test_partition_and_probe.c`) to assert non-empty `rw_reason` across all blocked RW features.
+- Hardened recursive Overlay upperdir tree deletion (`overlay_delete_tree_w()` in `src/overlay/overlay_vfs.c`) with heap-allocated walk frames, a maximum recursion depth guard (`OV_MAX_WALK_DEPTH = 128`), and an NTFS directory Reparse Point non-recursion guard (`!(attrs & FILE_ATTRIBUTE_REPARSE_POINT)`).
+
+### Changed
+- Introduced internal header `src/overlay/overlay_internal.h` to unify marker constants, `overlay_win32_err_to_errno()`, `overlay_normalize_upper_dir_w()`, `overlay_join_child_norm()`, and `overlay_delete_tree_w()` between `overlay_vfs.c` and `overlay_tools.c`, removed the unused `copy_lower_tree_to_upper` forward declaration, and exposed `overlay_build_lower_identity_from_ctx()` (`src/overlay/overlay_vfs.h`) to remove duplicated lower-identity construction in `src/cli/main.c`.
+- Simplified local helpers for v1/v2 marker verification (`src/overlay/overlay_vfs.c`), CLI `--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode` parsing and single-exit `cmd_overlay` cleanup (`src/cli/main.c`), and inode timestamp/stat refresh (`src/vfs/op_write.c`).
+
 ## [0.13.2] - 2026-12-06
 
 ### Changed
@@ -232,7 +242,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Implemented lockless Direct Extent I/O engine (`src/extent/`, enabled by default for Read-Only and `--overlay`), non-destructive NTFS Overlay VFS (`--overlay` with `.wh.__ext4_lower_id` lower-volume guard), Dirty Journal safety protection, and `UmFileContextIsUserContext2 = 1` per-open handle context tracking.
 - Added Direct I/O benchmark tool (`tests/bench_direct_io.c`) and same-SSD NTFS / ZeroExt4 / WSL2 comparison suite (`scripts/bench_compare_ssd.ps1`).
 
-[Unreleased]: https://github.com/totatake/ZeroExt4/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/totatake/ZeroExt4/compare/v0.13.3...HEAD
+[0.13.3]: https://github.com/totatake/ZeroExt4/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/totatake/ZeroExt4/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/totatake/ZeroExt4/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/totatake/ZeroExt4/compare/v0.12.0...v0.13.0

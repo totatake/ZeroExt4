@@ -1,6 +1,6 @@
 # ロードマップ
 
-本書は **ZeroExt4**（`v0.13.2` 時点：`zeroext4.exe` ユーザー空間ドライバ／CLI ＆ `ZeroExt4Gui.exe` デスクトップアプリ）の完了済みマイルストーンと、今後の安全強化・運用性向上・ext4 互換性拡充のロードマップを管理するものである。詳細な変更履歴は [CHANGELOG.md](../CHANGELOG.md) を参照されたい。
+本書は **ZeroExt4**（`v0.13.3` 時点：`zeroext4.exe` ユーザー空間ドライバ／CLI ＆ `ZeroExt4Gui.exe` デスクトップアプリ）の完了済みマイルストーンと、今後の安全強化・運用性向上・ext4 互換性拡充のロードマップを管理するものである。詳細な変更履歴は [CHANGELOG.md](../CHANGELOG.md) を参照されたい。
 
 ---
 
@@ -28,6 +28,7 @@
 | `v0.13.0` | 2026-12-02 | `mount` オプションを完全排他の 6 択（`--ro-fast` [既定] / `--ro-std` / `--rw-std` / `--rw-fast` / `--overlay-fast` / `--overlay-std`）へ統一し、旧マウントフラグ（`--ro` / `--rw` / `--overlay` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io`）を完全廃止（`-EINVAL` 明示拒否）、GUI・テスト・ベンチスクリプト・ドキュメント一式を更新 |
 | `v0.13.1` | 2026-12-05 | **Phase 3.5 完了**＋GUI／ボリュームラベル改善：GUI ライブ読取／書込時系列スパークライン・累計書込表示・重複アンマウントボタン整理・マルチ解像度 `ZE` タスクバーアイコン、空ボリュームラベル既定 `ZeroExt4`、`ext4_compute_space_from_counts()` 統一＆Overlay `statfs` 修正、RW 検証済み Feature マスク厳格化＆MMP 個別診断、`zeroext4 version`／CMake・RC・csproj 版数一元化＆`release.yml` タグ検証、`cmd_cat` `C6262` 解消（CTest 7 スイート 62 関数・GUI 13 テスト） |
 | `v0.13.2` | 2026-12-06 | リリース整合メンテナンス：`v0.13.1` 変更を含む `CHANGELOG.md`・ロードマップ・利用／開発／詳細設計ガイド・`README`・Issue テンプレートの全面同期、統一版数 `0.13.2` への更新および `test_cli_version_command` の `ZEROEXT4_VERSION_STRING` 動的参照化 |
+| `v0.13.3` | 2026-12-06 | バグ修正＆内部整理：`bigalloc` ボリューム時の `mount_advice.rw_reason` 未設定バグ修正＆回帰テスト強化、`src/overlay/overlay_internal.h` 新設による Overlay 共通ヘルパ統合とヒープ／深度上限／NTFS Reparse Point 非再帰ガード付き `overlay_delete_tree_w()` 強化、`overlay_build_lower_identity_from_ctx()` 共通化、およびマーカー・CLI・`op_write.c` の局所クリーンアップ |
 
 ---
 

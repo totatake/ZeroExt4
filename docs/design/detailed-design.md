@@ -241,7 +241,7 @@ typedef struct ext4_vfs_ctx {
   - 16 シャード（各 `SRWLOCK` Shared 参照対応）によるキャッシュ管理に加え、WinFsp 経由のオープンファイルハンドル (`ext4_file_handle_t.cached_extents`) にマップを直接保持することで、2 回目以降の Read におけるキャッシュロック・`ref_count` 操作をゼロ化している。各 `ext4_extent_map_t` は `InterlockedIncrement` / `InterlockedDecrement` による `ref_count` 管理を行い、evict と並列 Read の競合を防止する。
   - **extent キャッシュの適用範囲**: `extent_cache` への登録は Lower Read-Only 経路（RO / Overlay Lower）に限る。書き込みモードでは extent 配置が更新されるため `--rw-fast` は `extent_cache` に登録せず、1 つの読み取りシーケンスに限定したローカルな `runs[]` を使用し、書き込み時に invalidate／再キャッシュしない（`ADR-0015` の extent キャッシュ境界）。
 
-### 6.2 `src/overlay/overlay_vfs.h` / `.c` & `overlay_tools.h` / `.c`
+### 6.2 `src/overlay/overlay_vfs.h` / `.c` & `overlay_tools.h` / `.c` & `overlay_internal.h`
 - **基本原則 & Lower-ID v2 照合**: `cfg.overlay_upper_dir` 指定時、Lower (`ctx->fs`) は強制的に Read-Only でオープンし、すべての更新系操作は NTFS 上の `upper_dir` に向ける。マウント時に `<upper_dir>\.wh.__ext4_lower_id`（v2 形式: UUID・総ブロック数・ブロックサイズ・GPT PartUUID・パーティション配置・`:cs` フラグ。v1 も後方互換維持）を検査／記録し、異なる Lower ボリュームへの誤流用 (`-EINVAL`)・破損／未知バージョン (`-ENOTSUP`)・未マーカーの非空フォルダ (`-ENOTEMPTY`) をブロックする。
 - **解決規則 (`overlay_resolve`)**:
   - ルート `/` からパス要素ごとにたどり、`upper_dir` 上の `.wh.<name>`（ホワイトアウト）およびディレクトリ内 `.wh.__dir_opaque`（削除後再作成による不透過ディレクトリ）を判定した上で Upper 優先 → Lower フォールバックを行う。Upper に通常ファイルが存在する場合は同名の Lower ディレクトリおよび配下を遮蔽する。
@@ -250,7 +250,7 @@ typedef struct ext4_vfs_ctx {
   - Lower に由来するエントリには Lower の `ext2_ino_t` を引き継ぎ、Upper 新規作成エントリにはパスハッシュ由来の決定論的合成 `ext2_ino_t`（`0x80000000U+`）を割り当て、動的リサイズ可能な `ino_buckets` / `path_buckets` 双方向ハッシュテーブル（Shared ロック高速パス付き `O(1)` 検索）で管理（`rename` 時も `ino` を不変に保ちつつ配下パスを一括更新）。
 - **Copy-up (`ensure_upper_copy`) & マージ列挙 (`overlay_vfs_readdir`) & 管理ツール (`overlay_tools.c`)**:
   - Lower のみ存在するファイルへの `writable` オープン・`write`・`truncate`・`set_times`・`rename` 時に一時ファイル経由で Upper へ原子的コピーアップ（`ext4_vfs_lower_read` により RO Fast I/O 経由で高速転送。ディレクトリ rename の事前サイズ計測・NTFS 空き容量検査・失敗時ロールバック付き）。
-  - `readdir` は Upper と Lower をハッシュ索引 (`ov_name_list_t`) で重複排除・ホワイトアウトフィルタ付きで統合し、`.wh.*` マーカーを透過的に隠蔽する。`overlay_vfs_statfs()` は Lower ext4 の使用量 (`lower_used`) に Upperdir の利用可能容量 (`avail`) を加算し `total_bytes = lower_used + avail`、`free_bytes = avail`（常に `0 <= free_bytes <= total_bytes`）を返す。`overlay_tools.c` はオフライン `status` / `diff` / `validate` / `export` (POSIX USTAR `.tar` + `manifest.json`) / `reset` を提供する。
+  - `readdir` は Upper と Lower をハッシュ索引 (`ov_name_list_t`) で重複排除・ホワイトアウトフィルタ付きで統合し、`.wh.*` マーカーを透過的に隠蔽する。`overlay_vfs_statfs()` は Lower ext4 の使用量 (`lower_used`) に Upperdir の利用可能容量 (`avail`) を加算し `total_bytes = lower_used + avail`、`free_bytes = avail`（常に `0 <= free_bytes <= total_bytes`）を返す。`overlay_internal.h` に共通マーカー定数・エラー変換・パス正規化およびヒープ確保＋深度上限 (`OV_MAX_WALK_DEPTH`) ＋NTFS Reparse Point 非再帰保護付き `overlay_delete_tree_w()` を集約し、`overlay_tools.c` はオフライン `status` / `diff` / `validate` / `export` (POSIX USTAR `.tar` + `manifest.json`) / `reset` を提供する。
 
 ---
 
