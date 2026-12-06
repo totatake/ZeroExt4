@@ -55,24 +55,41 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File .\scripts\run_sanitizers.ps1
 
-      - name: Package release archive
+      - name: Publish Self-Contained GUI for standalone release archive
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\scripts\build_gui.ps1 -SelfContained -OutDir ".\build\gui-sc" -SkipTests
+          .\build\gui-sc\ZeroExt4Gui.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Self-Contained ZeroExt4Gui.exe --self-test failed" }
+
+      - name: Package deterministic release archives (SC + FD) and verify reproducibility
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $stage = Join-Path $env:RUNNER_TEMP "ZeroExt4-$tag-win-x64"
-          $dist  = Join-Path $PWD "dist"
-          $stageDocsGuides = Join-Path $stage "docs\guides"
-          New-Item -ItemType Directory -Force -Path $stage, $stageDocsGuides, $dist | Out-Null
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+              $cmake = Get-Content ".\CMakeLists.txt" -Raw
+              if ($cmake -match 'project\(ZeroExt4\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)') {
+                  $tag = "v$($matches[1])"
+              } else {
+                  $tag = "v0.0.0-manual"
+              }
+          }
 
-          Copy-Item -Path ".\build\gui\*" -Destination $stage -Recurse -Force
-          Copy-Item -Path ".\LICENSE", ".\THIRD_PARTY_NOTICES.md", ".\README.md", ".\README.ja.md" -Destination $stage -Force
-          Copy-Item -Path ".\docs\guides\usage.md" -Destination $stageDocsGuides -Force
+          # Standard standalone Self-Contained archive (no pre-installed .NET runtime required)
+          powershell -ExecutionPolicy Bypass -File .\scripts\package_release.ps1 -Version $tag -GuiDir ".\build\gui-sc" -OutDir ".\dist"
 
-          $zipPath = Join-Path $dist "ZeroExt4-$tag-win-x64.zip"
-          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -Force
+          # Verify deterministic ZIP byte-for-byte reproducibility
+          $reproDir = Join-Path $env:RUNNER_TEMP "repro-check"
+          powershell -ExecutionPolicy Bypass -File .\scripts\package_release.ps1 -Version $tag -GuiDir ".\build\gui-sc" -OutDir $reproDir
+          $h1 = (Get-Content ".\dist\ZeroExt4-$tag-win-x64.zip.sha256" -Raw).Trim()
+          $h2 = (Get-Content "$reproDir\ZeroExt4-$tag-win-x64.zip.sha256" -Raw).Trim()
+          if ($h1 -ne $h2) {
+              throw "Non-deterministic ZIP detected: $h1 vs $h2"
+          }
+          Write-Host "Verified deterministic ZIP SHA256: $h1"
 
-          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  ZeroExt4-$tag-win-x64.zip" | Set-Content -Path "$zipPath.sha256" -Encoding ascii
+          # Lightweight Framework-Dependent archive for systems with .NET 10 Desktop Runtime installed
+          powershell -ExecutionPolicy Bypass -File .\scripts\package_release.ps1 -Version $tag -GuiDir ".\build\gui" -OutDir ".\dist" -FlavorSuffix "-fd"
 
       - name: Upload release package artifact
         uses: actions/upload-artifact@v4

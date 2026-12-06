@@ -1,6 +1,9 @@
 param(
     [string]$Configuration = "Release",
     [string]$OutDir = "$PSScriptRoot\..\build\gui",
+    [switch]$SelfContained,
+    [switch]$ReadyToRun,
+    [string]$RuntimeIdentifier = "win-x64",
     [switch]$SkipTests
 )
 
@@ -36,30 +39,59 @@ if ($UseIsolatedEnv) {
 $env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1"
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
 
-Write-Host "Building ZeroExt4 GUI solution ($Configuration)..."
-dotnet restore $SlnPath --configfile $NugetConfig -m:1
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($SelfContained -or $ReadyToRun) {
+    $scFlag = if ($SelfContained) { "true" } else { "false" }
+    $r2rFlag = if ($ReadyToRun) { "true" } else { "false" }
+    Write-Host "Publishing ZeroExt4 GUI ($Configuration, RID=$RuntimeIdentifier, SelfContained=$scFlag, ReadyToRun=$r2rFlag)..."
+    if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
+    New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-dotnet build $SlnPath -c $Configuration --no-restore -m:1
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    dotnet publish $GuiProj -c $Configuration -r $RuntimeIdentifier `
+        --configfile $NugetConfig `
+        -p:SelfContained=$scFlag `
+        -p:PublishReadyToRun=$r2rFlag `
+        -p:DebugType=none `
+        -p:RestoreSources=https://api.nuget.org/v3/index.json `
+        -o $OutDir -m:1
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$GuiBin = Join-Path $RepoRoot "gui\ZeroExt4.Gui\bin\$Configuration\net10.0-windows"
-if (-not (Test-Path (Join-Path $GuiBin "ZeroExt4Gui.exe"))) {
-    throw "ZeroExt4Gui.exe not found at $GuiBin"
+    $CoreExe = Join-Path $RepoRoot "build\zeroext4.exe"
+    if (Test-Path $CoreExe) {
+        Copy-Item -Path $CoreExe -Destination (Join-Path $OutDir "zeroext4.exe") -Force
+    }
+    Write-Host "Published GUI output to: $OutDir"
+} else {
+    Write-Host "Building ZeroExt4 GUI solution ($Configuration)..."
+    dotnet restore $SlnPath --configfile $NugetConfig -m:1
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    dotnet build $SlnPath -c $Configuration --no-restore -m:1
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    $GuiBin = Join-Path $RepoRoot "gui\ZeroExt4.Gui\bin\$Configuration\net10.0-windows"
+    if (-not (Test-Path (Join-Path $GuiBin "ZeroExt4Gui.exe"))) {
+        throw "ZeroExt4Gui.exe not found at $GuiBin"
+    }
+
+    New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+    Copy-Item -Path (Join-Path $GuiBin "*") -Destination $OutDir -Recurse -Force
+
+    # If build\zeroext4.exe exists, copy it beside ZeroExt4Gui.exe for out-of-the-box standalone launch
+    $CoreExe = Join-Path $RepoRoot "build\zeroext4.exe"
+    if (Test-Path $CoreExe) {
+        Copy-Item -Path $CoreExe -Destination (Join-Path $OutDir "zeroext4.exe") -Force
+    }
+    Write-Host "Published GUI output to: $OutDir"
 }
-
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-Copy-Item -Path (Join-Path $GuiBin "*") -Destination $OutDir -Recurse -Force
-
-# If build\zeroext4.exe exists, copy it beside ZeroExt4Gui.exe for out-of-the-box standalone launch
-$CoreExe = Join-Path $RepoRoot "build\zeroext4.exe"
-if (Test-Path $CoreExe) {
-    Copy-Item -Path $CoreExe -Destination (Join-Path $OutDir "zeroext4.exe") -Force
-}
-
-Write-Host "Published GUI output to: $OutDir"
 
 if (-not $SkipTests) {
+    if ($SelfContained -or $ReadyToRun) {
+        dotnet restore $TestProj --configfile $NugetConfig -m:1
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        dotnet build $TestProj -c $Configuration --no-restore -m:1
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
     $TestExe = Join-Path $RepoRoot "gui\ZeroExt4.Gui.Tests\bin\$Configuration\net10.0-windows\ZeroExt4.Gui.Tests.exe"
     if (-not (Test-Path $TestExe)) {
         throw "ZeroExt4.Gui.Tests.exe not found at $TestExe"
