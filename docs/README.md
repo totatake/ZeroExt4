@@ -7,17 +7,17 @@
 | ドキュメント | 内容 |
 | :--- | :--- |
 | [技術概要・他手法比較・ユースケース](overview.md) | 開発背景、2-Tier I/O バイパス、他手法比較（NTFS / WSL2 9P 等）、実践ユースケース |
-| [要件定義書](requirements.md) | 対応スコープ、ライセンス境界、機能要件 (`REQ-F-001`..`011`)・非機能要件 (`REQ-NF-001`..`004`) |
+| [要件定義書](requirements.md) | 対応スコープ、ライセンス境界、機能要件 (`REQ-F-001`..`012`)・非機能要件 (`REQ-NF-001`..`004`) |
 | [アーキテクチャ設計書](architecture.md) | システム構成図・I/O シーケンス・`e2fsprogs` 追従方針・ADR 索引 |
-| [テスト・検証ガイド](testing.md) | CTest（7 スイート 62 関数）・GUI 自動テスト（13 件）・ASan / CRT リーク / `/analyze` |
-| [ロードマップ](roadmap.md) | 完了済みマイルストーン（`v0.1.0`〜`v0.13.3`・Phase 1〜3.5 完了）、安全境界、Phase 4〜5 計画 |
+| [テスト・検証ガイド](testing.md) | CTest（7 スイート 66 関数）・GUI 自動テスト（14 件）・ASan / CRT リーク / `/analyze` |
+| [ロードマップ](roadmap.md) | 完了済みマイルストーン（`v0.1.0`〜`v0.14.0`・Phase 1〜4 コア完了）、安全境界、Phase 4 残課題・Phase 5 計画 |
 
 ## サブディレクトリ
 
 | ディレクトリ / ハブ | 内容 |
 | :--- | :--- |
 | [ガイド一覧](guides/README.md) | [利用ガイド](guides/usage.md) / [開発・ビルド・保守ガイド](guides/development.md) |
-| [Architecture Decision Records (ADR)](adr/README.md) | `ADR-0001`〜`ADR-0015`（WinFsp 採用・ライセンス分離・ロック階層・RO Fast I/O・Overlay 等） |
-| [詳細設計ドキュメント](design/README.md) | [詳細設計書](design/detailed-design.md) および将来のサブシステム設計パック |
-| [評価・解析レポート](reports/README.md) | [性能評価レポート](reports/performance-evaluation.md) / [Perfetto トレース解析・最適化レポート](reports/perfetto-trace-analysis.md) / [Ext4Windows との技術比較分析](reports/ext4windows-comparison.md) / [`--direct-io` と `--rw-fast-io` 実装統合検討](reports/direct-io-rw-fast-io-integration-study.md) |
+| [Architecture Decision Records (ADR)](adr/README.md) | `ADR-0001`〜`ADR-0016`（WinFsp 採用・ライセンス分離・ロック階層・RO Fast I/O・Overlay・GUI 配布形態 等） |
+| [詳細設計ドキュメント](design/README.md) | [詳細設計書](design/detailed-design.md)、[Phase 4 配布パッケージング設計パック](design/phase4-packaging/README.md) および将来のサブシステム設計パック |
+| [評価・解析レポート](reports/README.md) | [性能評価レポート](reports/performance-evaluation.md) / [Perfetto トレース解析・最適化レポート](reports/perfetto-trace-analysis.md) / [Ext4Windows との技術比較分析](reports/ext4windows-comparison.md) / [`--direct-io` と `--rw-fast-io` 実装統合検討](reports/direct-io-rw-fast-io-integration-study.md) / [`.NET` GUI 配布形態評価レポート](reports/dotnet-distribution-evaluation.md) |
 | `assets/` | README や設計書で参照する図表・スクリーンショット配置用ディレクトリ |

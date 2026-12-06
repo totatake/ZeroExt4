@@ -26,16 +26,19 @@ ZeroExt4\
 │   ├── architecture.md                   # アーキテクチャ設計書
 │   ├── testing.md                        # テスト・検証ガイド (CTest / GUI / Sanitizer)
 │   ├── roadmap.md                        # 完了済みマイルストーン & 今後のロードマップ
-│   ├── adr/                              # 設計判断記録 (0001〜0013)
-│   ├── design/                           # 詳細設計ドキュメント (detailed-design.md)
+│   ├── adr/                              # 設計判断記録 (0001〜0016)
+│   ├── design/                           # 詳細設計ドキュメント (detailed-design.md, phase4-packaging/)
 │   ├── guides/                           # ガイド一覧 (usage.md / development.md)
-│   ├── reports/                          # 評価・解析レポート (performance-evaluation / perfetto / ext4windows-comparison)
+│   ├── reports/                          # 評価・解析レポート (performance-evaluation / perfetto / ext4windows-comparison / dotnet-distribution-evaluation)
 │   └── assets/                           # 図表・スクリーンショット配置用
 ├── scripts/
 │   ├── generate_e2fsprogs_headers.py     # ext2_err.et.in / ext2_types.h.in -> ext2_err.h/c, ext2_types.h, crc32c_table.h
 │   ├── update_e2fsprogs.ps1              # e2fsprogs 更新＆ビルド検証自動化スクリプト
 │   ├── build_and_test.ps1                # MSVC + Ninja + CTest (+ GUI) 実行スクリプト
-│   ├── build_gui.ps1                     # .NET 10 WPF GUI ビルド＆テストスクリプト
+│   ├── build_gui.ps1                     # .NET 10 WPF GUI ビルド＆テストスクリプト (-SelfContained / -ReadyToRun 対応)
+│   ├── package_release.ps1               # 決定的リリース ZIP ＆ .sha256 生成スクリプト
+│   ├── evaluate_dotnet_distribution.ps1  # .NET 配布形態 (FD / FD-R2R / SC / SC-R2R) 実測ベンチスクリプト
+│   ├── generate_app_icon.ps1             # マルチ解像度 zeroext4.ico 生成スクリプト
 │   ├── find_vs.ps1                       # Visual Studio ツールチェーン自動検出ヘルパー
 │   ├── run_sanitizers.ps1                # ASan / Debug CRT リーク / /analyze 検証スクリプト
 │   ├── run_winfsp_tests.ps1              # WinFsp 公式 winfsp-tests-x64.exe 互換検証スクリプト
@@ -52,14 +55,14 @@ ZeroExt4\
 │   ├── common/                           # ext4_errno, win_namespace (予約名・禁止文字ガード)
 │   ├── trace/                            # perfetto_trace.h / .c (Chrome Trace Event JSON)
 │   ├── io/                               # win32_io.h / .c
-│   ├── disk/                             # partition_table, superblock_probe, fsck_lite, disk_scanner
+│   ├── disk/                             # partition_table, superblock_probe, fsck_lite, disk_scanner, source_lock_probe, wsl_probe
 │   ├── extent/                           # extent_map.h / .c（エクステント配置解決）、extent_walk.h / .c（共通 B+tree 巡回）
 │   ├── overlay/                          # overlay_vfs (O(1)ハッシュ/Copy-up/Whiteout), overlay_tools (status/diff/validate/export/reset)
 │   ├── vfs/                              # ext4_vfs.h, op_*.c
 │   ├── driver/                           # winfsp_driver.h / .c (Reparse Point symlink 含む)
 │   └── cli/                              # main.c (zeroext4.exe)
-├── tests/                                # test_main.c + 単体・結合テスト群 (7スイート60関数) + bench_direct_io.c
-└── gui/                                  # ZeroExt4.sln (.NET 10 WPF ZeroExt4.Gui + ZeroExt4.Gui.Tests 12件)
+├── tests/                                # test_main.c + 単体・結合テスト群 (7スイート66関数) + bench_direct_io.c
+└── gui/                                  # ZeroExt4.sln (.NET 10 WPF ZeroExt4.Gui + ZeroExt4.Gui.Tests 14件)
 ```
 
 ### 1.2 CMake ターゲット構成

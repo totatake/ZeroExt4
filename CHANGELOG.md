@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-06
+
+### Added
+- WSL2 / exclusive-access precheck in `doctor` (design: [docs/design/phase4-packaging/03-wsl2-precheck.md](docs/design/phase4-packaging/03-wsl2-precheck.md), requirement `REQ-F-012`):
+  - `src/disk/source_lock_probe.{h,c}` — non-destructive shared-violation open test (`CreateFileW` with no share flags) reporting the source lock state as `free` / `busy` / `denied` / `unknown` (`ext4_probe_source_lock()`, `ext4_source_lock_state_name()`).
+  - `src/disk/wsl_probe.{h,c}` — `wsl.exe --list --running --quiet` enumeration via `CreateProcessW` + `PeekNamedPipe` with a 3 s internal timeout (`ext4_probe_wsl_running()`, `ext4_parse_wsl_running_output()`, UTF-16LE / UTF-8 BOM decoding, bounded pipe read, `WSL_PROBE_MAX_NAMES` cap, and `truncated` / `timed_out` flags).
+  - `cmd_doctor()` integration: automatic source probing for image-like sources (`.vhd` / `.vhdx` / `.img` / `.raw`) and `\\.\PhysicalDriveN`, new `--wsl-precheck` / `--no-wsl-precheck` flags, and a new `wsl` object in `doctor --json` output (`source_lock_state`, `wsl_running`, `conflict`, `severity`, `hint`, ...). A `busy` source is reported as `overall_status: error` with `can_mount_drive: false`; `denied` / `unknown` are warnings only.
+  - 4 new CTest functions in `tests/test_partition_and_probe.c` (`test_source_lock_probe_free`, `test_source_lock_probe_busy`, `test_source_lock_probe_missing`, `test_wsl_probe_does_not_block`), bringing the suite to 7 suites / 66 test functions.
+- GUI integration for WSL2 / source-lock prechecks (`gui/ZeroExt4.Gui/Models/DiskModels.cs`, `MainViewModel.cs`, `MainWindow.xaml.cs`, `Strings.{en,ja}.xaml`): `DoctorWslInfo`, `FormatDoctorSummary` WSL status line, pre-mount `.vhd`/`.vhdx` conflict confirmation dialog, and `Phase4_DoctorWslParsingAndSummary` in `ZeroExt4.Gui.Tests` (14 GUI tests total).
+- Deterministic release packaging (`scripts/package_release.ps1` with fixed `1980-01-01T00:00:00Z` entry timestamps, ordinal path sorting, `.pdb`/test exclusions, and lowercase `.sha256` output) plus byte-for-byte reproducibility verification in `.github/workflows/release.yml`.
+- `.NET` distribution evaluation (`scripts/evaluate_dotnet_distribution.ps1`, `-SelfContained` / `-ReadyToRun` switches in `scripts/build_gui.ps1`, default-false properties in `ZeroExt4.Gui.csproj`, [`docs/reports/dotnet-distribution-evaluation.md`](docs/reports/dotnet-distribution-evaluation.md), and [`ADR-0016`](docs/adr/0016-gui-distribution-model.md)): `.github/workflows/release.yml` now publishes standalone Self-Contained `ZeroExt4-<tag>-win-x64.zip` (`~71 MiB`) alongside lightweight Framework-Dependent `ZeroExt4-<tag>-win-x64-fd.zip` (`~0.7 MiB`).
+
 ## [0.13.3] - 2026-12-06
 
 ### Fixed
@@ -73,7 +85,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 - Added [ADR-0015](docs/adr/0015-extent-resolution-single-layer-and-fast-io-options.md) recording the extent-resolution single-layer consolidation and the `--ro` / `--rw` / `--ro-fast-io` / `--no-ro-fast-io` / `--rw-fast-io` option scheme, and amended [ADR-0012](docs/adr/0012-lockless-direct-extent-io-ro-overlay-default.md) accordingly.
 - Synchronized the "RO Fast I/O" wording and updated `2026-12-01` full-suite benchmark results (WinFsp 4-mode live mount, VFS single-layer RO/RW, and 5-way same-NVMe SSD comparison) across `README.md`, `README.ja.md`, `docs/overview.md`, and [performance-evaluation.md](docs/reports/performance-evaluation.md), and fixed the `ZeroExt4 (Default FastIO)` summary lookup key in `scripts/bench_compare_ssd.ps1`.
-
 ## [0.11.2] - 2026-11-29
 
 ### Fixed
@@ -242,7 +253,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Implemented lockless Direct Extent I/O engine (`src/extent/`, enabled by default for Read-Only and `--overlay`), non-destructive NTFS Overlay VFS (`--overlay` with `.wh.__ext4_lower_id` lower-volume guard), Dirty Journal safety protection, and `UmFileContextIsUserContext2 = 1` per-open handle context tracking.
 - Added Direct I/O benchmark tool (`tests/bench_direct_io.c`) and same-SSD NTFS / ZeroExt4 / WSL2 comparison suite (`scripts/bench_compare_ssd.ps1`).
 
-[Unreleased]: https://github.com/totatake/ZeroExt4/compare/v0.13.3...HEAD
+[Unreleased]: https://github.com/totatake/ZeroExt4/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/totatake/ZeroExt4/compare/v0.13.3...v0.14.0
 [0.13.3]: https://github.com/totatake/ZeroExt4/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/totatake/ZeroExt4/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/totatake/ZeroExt4/compare/v0.13.0...v0.13.1

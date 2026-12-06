@@ -1,7 +1,7 @@
 # Phase 4 対応案：配布パッケージング・エコシステム拡充
 
-- **ステータス**: 設計完了 / 部分実装（7.2 の CLI 側 `src/disk/source_lock_probe.c`・`src/disk/wsl_probe.c` と `doctor` 統合、winget マニフェストテンプレートは実装済み。7.1 の配布パイプラインと GUI 統合は未実施）
-- **対象ブランチ**: `feat/phase4-packaging-ecosystem`
+- **ステータス**: コア実装完了（`v0.14.0` で 7.1 決定的 ZIP・Self-Contained 評価 / `ADR-0016`・`release.yml` 対応、および 7.2 WSL2 / ソース排他ロック事前診断の CLI・GUI・テスト統合を完了。`winget-pkgs` PR 提出等は次段階）
+- **対象ブランチ**: `main`（`v0.14.0` で統合済み）
 - **対象ロードマップ**: [Phase 4（roadmap.md §7）](../../roadmap.md#7-phase-4配布パッケージングエコシステム拡充)
 - **優先度**: 低〜中（ファイルシステム意味論・安全境界を変えない、配布と診断利便性のみのフェーズ）
 

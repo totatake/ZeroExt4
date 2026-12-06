@@ -1,6 +1,6 @@
 # ロードマップ
 
-本書は **ZeroExt4**（`v0.13.3` 時点：`zeroext4.exe` ユーザー空間ドライバ／CLI ＆ `ZeroExt4Gui.exe` デスクトップアプリ）の完了済みマイルストーンと、今後の安全強化・運用性向上・ext4 互換性拡充のロードマップを管理するものである。詳細な変更履歴は [CHANGELOG.md](../CHANGELOG.md) を参照されたい。
+本書は **ZeroExt4**（`v0.14.0` 時点：`zeroext4.exe` ユーザー空間ドライバ／CLI ＆ `ZeroExt4Gui.exe` デスクトップアプリ）の完了済みマイルストーンと、今後の安全強化・運用性向上・ext4 互換性拡充のロードマップを管理するものである。詳細な変更履歴は [CHANGELOG.md](../CHANGELOG.md) を参照されたい。
 
 ---
 
@@ -29,6 +29,7 @@
 | `v0.13.1` | 2026-12-05 | **Phase 3.5 完了**＋GUI／ボリュームラベル改善：GUI ライブ読取／書込時系列スパークライン・累計書込表示・重複アンマウントボタン整理・マルチ解像度 `ZE` タスクバーアイコン、空ボリュームラベル既定 `ZeroExt4`、`ext4_compute_space_from_counts()` 統一＆Overlay `statfs` 修正、RW 検証済み Feature マスク厳格化＆MMP 個別診断、`zeroext4 version`／CMake・RC・csproj 版数一元化＆`release.yml` タグ検証、`cmd_cat` `C6262` 解消（CTest 7 スイート 62 関数・GUI 13 テスト） |
 | `v0.13.2` | 2026-12-06 | リリース整合メンテナンス：`v0.13.1` 変更を含む `CHANGELOG.md`・ロードマップ・利用／開発／詳細設計ガイド・`README`・Issue テンプレートの全面同期、統一版数 `0.13.2` への更新および `test_cli_version_command` の `ZEROEXT4_VERSION_STRING` 動的参照化 |
 | `v0.13.3` | 2026-12-06 | バグ修正＆内部整理：`bigalloc` ボリューム時の `mount_advice.rw_reason` 未設定バグ修正＆回帰テスト強化、`src/overlay/overlay_internal.h` 新設による Overlay 共通ヘルパ統合とヒープ／深度上限／NTFS Reparse Point 非再帰ガード付き `overlay_delete_tree_w()` 強化、`overlay_build_lower_identity_from_ctx()` 共通化、およびマーカー・CLI・`op_write.c` の局所クリーンアップ |
+| `v0.14.0` | 2026-12-06 | **Phase 4 コア完了**：WSL2 / ソース排他ロック事前診断（`source_lock_probe` / `wsl_probe` / `doctor --wsl-precheck` / GUI `.vhd`・`.vhdx` マウント前確認ダイアログ）、決定的 ZIP 生成（`scripts/package_release.ps1`）＋CI 再現性チェック、`.NET` 配布形態実測評価（`scripts/evaluate_dotnet_distribution.ps1` / [評価レポート](reports/dotnet-distribution-evaluation.md) / [ADR-0016](adr/0016-gui-distribution-model.md)）と Self-Contained 標準 ZIP + `-fd` 軽量 ZIP の併存リリース（CTest 7 スイート 66 関数・GUI 14 テスト） |
 
 ---
 
@@ -59,7 +60,7 @@
 | **Phase 2**<br>（中期） | **Overlay 運用性・スケーラビリティ・名前空間の強化** | `overlay status/diff/validate/export/reset`、ハッシュ化による inode/path マップ O(1) 高速化、WinFsp Reparse Point 経由の symlink 透過対応、Windows 予約名／大小文字衝突の整理 | **完了** |
 | **Phase 3**<br>（中長期） | **ext4 互換性・読み取り専用診断・RW 標準経路の改善** | `fscrypt` / 外部ジャーナル等の明示検出＆`--ignore-csum-errors`、非破壊診断 `zeroext4 fsck-lite`、多段 extent / sparse / inline / csum 破損境界テスト、既定 `--rw` のステートレス `libext2fs` 経路維持＆`inline_data` 境界修正 | **完了** |
 | **Phase 3.5**<br>（`v0.13.1`） | **正確性・安全性の是正（[詳細 §9](#9-phase-35正確性安全性の是正v0131完了)）** | 空き容量（Linux `df` 整合 & Overlay 一貫性）、`ro_compat`/`incompat` 機能ガード強化、`zeroext4 version`／版数一元化、文書・テスト整合、`cmd_cat` `/analyze` 警告解消 | **完了** |
-| **Phase 4**<br>（長期） | **配布パッケージング・エコシステム拡充** | `winget` マニフェスト、`.NET` 自己完結／AOT 配布評価、WSL2／複数マウント競合プリチェック、`overlay export` Linux 側適用スクリプト（[§7](#7-phase-4配布パッケージングエコシステム拡充)） | **中**（残課題は §7.3） |
+| **Phase 4**<br>（一部完了） | **配布パッケージング・エコシステム拡充** | 決定的 ZIP スクリプト、`.NET` Self-Contained 実測評価＆`ADR-0016`、WSL2／排他ロックプリチェック（CLI＋GUI）（[§7](#7-phase-4配布パッケージングエコシステム拡充)） | **完了（方針確定・主実装済）**<br>残課題は §7.3 |
 | **Phase 5A**<br>（高） | **RW 整合性・検証基準の明確化** | `--rw-std` / `--rw-fast` の `s_state` クリーン／ダーティ管理・JBD2 方針 ADR 化、`--rw-fast` 昇格基準定義、Overlay 実マウント `winfsp-tests` 拡張（[§8.1](#81-phase-5a--rw-整合性検証基準の明確化高)） | **高** |
 | **Phase 5B**<br>（中期） | **POSIX 互換境界の明確化** | ハードリンク・`xattr` / EA・`PersistentAcls`・`casefold` 等の未対応機能を `docs/requirements.md` 非目標明記または `ADR-0017` 以降で境界定義（`ADR-0016` は GUI 配布モデルに充当） | **中** |
 | **Phase 5C**<br>（中期） | **WinFsp 拡張コールバック・変更通知** | アクティブ変更通知 (`FspFileSystemNotify*`) 検討、`GetStreamInfo` / `Control` / `CreateEx` / `GetEa` 等未登録コールバックおよび `reparse*` 再評価の整理 | **中** |
@@ -155,28 +156,33 @@
 
 ## 7. Phase 4：配布・パッケージング・エコシステム拡充
 
+> 対応案（設計パック）を [docs/design/phase4-packaging/](design/phase4-packaging/README.md) に作成した（`v0.14.0` でコア項目を完了・`main` へ統合済み）。以下は本フェーズの実施項目と進捗である。
+
 ### 7.1 パッケージ配布 (`winget` / ポータブル ZIP / 自己完結ビルド)
 
-- GitHub Actions の `v*.*.*` リリース自動公開ワークフロー（[.github/workflows/release.yml](../.github/workflows/release.yml)）が生成する ZIP + SHA256 を基盤に、決定論的 ZIP 生成スクリプトの整備、`release.yml` におけるタグ名とバイナリ内蔵バージョン（§9.3）の一致検証、および `winget-pkgs` 用マニフェストテンプレート・WinFsp 依存宣言 (`Dependencies`) を整備する。
-- 現在 `ZeroExt4Gui.exe` はフレームワーク依存の `.NET 10 Desktop Runtime` 前提となっているため、ランタイム未導入環境でもそのまま起動できる `SelfContained` / `PublishAot` 配布版のバイナリサイズ・起動時間トレードオフを実測評価し、配布方針を `ADR-0016` として確定する。
+- [x] 設計: [01-winget-manifest.md](design/phase4-packaging/01-winget-manifest.md) — winget manifest schema 1.12.0 を実スキーマから検証し、`InstallerType: zip` + `NestedInstallerType: portable` + `PortableCommandAlias: zeroext4` と `PackageDependencies: WinFsp.WinFsp` の方針を確認（実際の `winget-pkgs` PR 提出は将来フェーズで実施）
+- [x] 設計: [02-dotnet-distribution.md](design/phase4-packaging/02-dotnet-distribution.md) — `PublishAot` は WPF と非互換のため**不採用**（`Microsoft.DotNet.ILCompiler` が WPF プロジェクトで解決不可）
+- [x] `scripts/package_release.ps1` — 決定的 ZIP（固定タイムスタンプ `1980-01-01T00:00:00Z`・Ordinal ソート・DEFLATE Optimal・`.pdb`/テスト成果物除外）+ `<zip>.sha256` へ [.github/workflows/release.yml](../.github/workflows/release.yml) の `Compress-Archive` を置き換え、再現性チェックを CI に追加
+- [x] `scripts/evaluate_dotnet_distribution.ps1` + `build_gui.ps1 -SelfContained` + [`.NET` GUI 配布形態評価レポート](reports/dotnet-distribution-evaluation.md)（FD `0.70 MiB` / FD-R2R `0.84 MiB` / SC `70.95 MiB` / SC-R2R `71.09 MiB`、実起動 `SC 781 ms` vs `FD 889 ms` = `0.88x` でゲート通過）
+- [x] 配布形態の決定を [ADR-0016](adr/0016-gui-distribution-model.md)「GUI 配布形態（`SelfContained` 標準同梱 + Framework-Dependent 軽量版 `-fd` 併存、`PublishAot` 不採用）」として確定し、`release.yml` / ガイド / `README` へ反映
 
 ### 7.2 WSL2 `ext4.vhdx`・Overlay 運用ワークフロー強化
 
-- **停止済みソース／多重マウント競合プリチェックの拡充**: WSL2 仮想ディスク（`ext4.vhdx`）やイメージファイル／物理ディスクに対する二重アクセスを防ぐため、`zeroext4 doctor` およびマウント前検証に WSL2 稼働中プリチェック（`wsl --list --running` やディストリ設定照合）、Hyper-V / VHD ロック検出、既存 `zeroext4.exe` マウントとの競合検出を統合する。
-- **Overlay 差分の Linux 側書き戻し補助**: `zeroext4 overlay export` が生成する `.tar` アーカイブ（`manifest.json` + `files/`）に対し、Linux 側で Whiteout・`.wh.__dir_opaque` 削除・パーミッション／所有者復元を含めて安全に適用または差分検査（`--dry-run`）できる検証済みシェルスクリプト（`apply-overlay.sh` 等）の同梱を検討する。
+- [x] 設計: [03-wsl2-precheck.md](design/phase4-packaging/03-wsl2-precheck.md) — 主検出は共有違反を伴う非破壊オープンテスト（`src/disk/source_lock_probe.c`、`FREE` / `BUSY` / `DENIED` / `UNKNOWN`）、`wsl --list --running --quiet`（`src/disk/wsl_probe.c`、`CreateProcessW` + 3 s タイムアウト）を補助情報として `doctor` JSON の `wsl` オブジェクトに集約
+- [x] `src/disk/source_lock_probe.c` / `src/disk/wsl_probe.c` 実装と `cmd_doctor()` 統合（`--wsl-precheck` / `--no-wsl-precheck`、`BUSY` は `overall_status: error` / `can_mount_drive: false`）
+- [x] CTest 4 関数追加（`tests/test_partition_and_probe.c`、7 スイート 62 → 66 関数）
+- [x] GUI 統合（`DoctorResponse.Wsl`、`MainViewModel.FormatDoctorSummary`、`.vhd`/`.vhdx` マウント前の衝突確認ダイアログ、`Str_DoctorWsl*` en/ja、GUI テスト `Phase4_DoctorWslParsingAndSummary` 含む 14 件）
+- [x] `docs/guides/usage.md` §3.5「停止済み WSL2 `ext4.vhdx` の安全な参照（`doctor` プリチェック）」を追加（[overview.md](overview.md) §3.6 と接続）、`docs/requirements.md`（`REQ-F-012`）/ `docs/testing.md` / `docs/README.md` の件数同期
 
 ### 7.3 Phase 4 の残課題と進め方
 
-`main` には §4.2 の `zeroext4 doctor`（CLI 実行＋GUI「詳細 & ログ」タブでの要約テキスト表示 `DoctorSummary`）および §9.3 のバージョン管理一元化・`zeroext4 version` / `--version`・`release.yml` タグ一致検証が実装済みである。Phase 4 の未達項目は以下の順序で進める。
+`main` には §4.2 の `zeroext4 doctor` および §9.3 のバージョン管理一元化・`zeroext4 version`・`release.yml` タグ一致検証が実装済みである。設計 pack（[04-rollout-and-acceptance.md](design/phase4-packaging/04-rollout-and-acceptance.md)）の未達・後回し項目は以下の通り整理する：
 
 | # | 残課題 | 依存・備考 |
 | :--- | :--- | :--- |
 | 1 | GUI 診断 UI の構造化表示（`doctor` / `fsck-lite` JSON の詳細構造化ビューア・i18n 強化） | 現在は `DoctorSummary` のテキスト表示のみ。`MainWindow.xaml` / `MainViewModel.cs` を更新 |
-| 2 | 決定論的 ZIP 生成のスクリプト化＋署名／検証手順＋インストール／アンインストール手順の文書化 | 現行 [release.yml](../.github/workflows/release.yml) は `Compress-Archive` インライン生成で決定論的でない（§7.1 の前提整備。タグ＝バージョン一致検証は `v0.13.1` で実装済み） |
-| 3 | `.NET` `SelfContained` / `PublishAot` の実測評価と配布モデルの ADR 化 | `ADR-0016` を充当予定（§8.2 の POSIX 境界 ADR は `ADR-0017` 以降へ繰り下げ） |
-| 4 | WSL2／VHD／他マウントとの多重アクセス競合プリチェックの `doctor`・`mount` 統合 | §7.2 の項目（WSL2 稼働状態・ソースロック検査） |
-| 5 | `overlay export` 向け Linux 側差分適用スクリプト（`.wh.*` / opaque 対応、`--dry-run` 付き）の検証・同梱 | §7.2 の項目 |
-| 6 | `winget-pkgs` 用マニフェストと WinFsp 依存宣言 | 2 の配布物整備が前提 |
+| 2 | `overlay export` 向け Linux 側差分適用スクリプト（`.wh.*` / opaque 対応、`--dry-run` 付き）の検証・同梱 | §7.2 の Overlay 運用拡張 |
+| 3 | `winget-pkgs` 向けマニフェスト生成（`scripts/render_winget_manifest.ps1`）と公式リポジトリへの PR 提出 | 一般配布開始時に実施（設計は `01-winget-manifest.md` で確定済み） |
 
 ---
 
@@ -193,7 +199,7 @@
 
 ### 8.2 Phase 5B — POSIX 互換境界の明確化
 
-> **ADR 番号の充当状況**: `ADR-0016` は Phase 4 の GUI 配布モデル（§7.3 #3）に充当予定のため、本 Phase の POSIX 互換境界 ADR は **`ADR-0017` 以降**とする（[ADR-0015](adr/0015-extent-resolution-single-layer-and-fast-io-options.md) が `ADR-0016` 以降への繰り下げを記録済み）。
+> **ADR 番号の充当状況**: `ADR-0016` は Phase 4 の GUI 配布モデル（[ADR-0016](adr/0016-gui-distribution-model.md)）に充当済みのため、本 Phase の POSIX 互換境界 ADR は **`ADR-0017` 以降**とする（[ADR-0015](adr/0015-extent-resolution-single-layer-and-fast-io-options.md) が `ADR-0016` 以降への繰り下げを記録済み）。
 
 | 機能 | 現状 | 今後の方針 |
 | :--- | :--- | :--- |
