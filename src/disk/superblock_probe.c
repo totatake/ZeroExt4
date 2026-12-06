@@ -438,10 +438,9 @@ void ext4_evaluate_mount_advice(const ext4_probe_result_t *probe, ext4_mount_adv
         strcpy_s(out->rw_reason, sizeof(out->rw_reason),
                  "fscrypt encryption (encrypt) is enabled; direct Read-Write is blocked for safety.");
     } else if (probe->feature_ro_compat & EXT4_FEATURE_RO_COMPAT_BIGALLOC) {
-        strcpy_s(out->ro_reason, sizeof(out->ro_reason),
-                 "Allowed Read-Only with caution (bigalloc cluster allocation; RW is blocked).");
-        strcpy_s(out->overlay_reason, sizeof(out->overlay_reason),
-                 "Keeps lower ext4 strictly Read-Only (bigalloc); writes go to an NTFS upperdir.");
+        out->read_write_allowed = 0;
+        strcpy_s(out->rw_reason, sizeof(out->rw_reason),
+                 "bigalloc cluster allocation is enabled; direct Read-Write is blocked for safety.");
     } else if (probe->feature_ro_compat & EXT4_FEATURE_RO_COMPAT_VERITY) {
         out->read_write_allowed = 0;
         strcpy_s(out->rw_reason, sizeof(out->rw_reason),

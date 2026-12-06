@@ -703,8 +703,10 @@ static int test_space_calculation_and_rw_feature_gates(void) {
             ext4_evaluate_mount_advice(&probe, &advice);
             TEST_ASSERT_EQ_INT(1, advice.read_only_allowed);
             TEST_ASSERT_EQ_INT(0, advice.read_write_allowed);
+            TEST_ASSERT(advice.rw_reason[0] != '\0');
             if (rw_blocked_ro_compat[i] == EXT4_FEATURE_RO_COMPAT_BIGALLOC) {
                 TEST_ASSERT(strstr(advice.ro_reason, "bigalloc") != NULL);
+                TEST_ASSERT(strstr(advice.rw_reason, "bigalloc") != NULL);
             }
 
             mcfg.read_only = 0;
@@ -745,6 +747,7 @@ static int test_space_calculation_and_rw_feature_gates(void) {
             ext4_evaluate_mount_advice(&probe, &advice);
             TEST_ASSERT_EQ_INT(1, advice.read_only_allowed);
             TEST_ASSERT_EQ_INT(0, advice.read_write_allowed);
+            TEST_ASSERT(advice.rw_reason[0] != '\0');
 
             mcfg.read_only = 0;
             TEST_ASSERT_EQ_INT(-ENOTSUP, ext4_vfs_mount(&mcfg, &ctx));
