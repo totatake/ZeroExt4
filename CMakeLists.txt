@@ -180,6 +180,8 @@ add_library(zeroext4_core STATIC
     src/disk/partition_table.c
     src/disk/disk_scanner.c
     src/disk/fsck_lite.c
+    src/disk/source_lock_probe.c
+    src/disk/wsl_probe.c
     src/extent/extent_map.c
     src/extent/extent_walk.c
     src/overlay/overlay_vfs.c

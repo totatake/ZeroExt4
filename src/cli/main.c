@@ -4,6 +4,8 @@
 #include "../disk/partition_table.h"
 #include "../disk/superblock_probe.h"
 #include "../disk/fsck_lite.h"
+#include "../disk/source_lock_probe.h"
+#include "../disk/wsl_probe.h"
 #include "../vfs/ext4_vfs.h"
 #include "../extent/extent_map.h"
 #include "../overlay/overlay_vfs.h"
@@ -99,6 +101,7 @@ static void print_usage(void) {
         "  zeroext4 inspect <image_or_disk> [--partition <N>] [--json]\n"
         "  zeroext4 fsck-lite <image_or_disk> [--partition <N>] [--json]\n"
         "  zeroext4 doctor [--source <image_or_disk>] [--partition <N>] [--overlay <ntfs_upper_dir>] [--case-sensitive] [--json]\n"
+        "                  [--wsl-precheck | --no-wsl-precheck]\n"
         "  zeroext4 overlay <status|diff|validate|export|reset> --upper <ntfs_upper_dir> [--lower <image_or_disk>] [--partition <N>]\n"
         "                  [--case-sensitive] [--output <archive.tar>] [--uid <N>] [--gid <N>] [--inherit-owner]\n"
         "                  [--fmode <octal>] [--dmode <octal>] [--yes] [--json]\n"
@@ -1589,6 +1592,95 @@ static void free_utf8_argv(int argc, char **argv) {
     free(argv);
 }
 
+static int src_ext_is_image_like(const char *src) {
+    static const char *const exts[] = { ".vhd", ".vhdx", ".img", ".raw" };
+    const char *dot;
+    size_t i;
+    if (!src) return 0;
+    dot = strrchr(src, '.');
+    if (!dot) return 0;
+    for (i = 0; i < sizeof(exts) / sizeof(exts[0]); i++) {
+        if (_stricmp(dot, exts[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static void print_wsl_precheck_json(const source_lock_probe_t *slk,
+                                    const wsl_probe_t *wp,
+                                    int lock_probed,
+                                    int wsl_enum_ran,
+                                    int conflict,
+                                    const char *severity,
+                                    const char *hint) {
+    const char *names[WSL_PROBE_MAX_NAMES];
+    int i;
+
+    printf("\"wsl\":{");
+    printf("\"probed\":true,");
+    printf("\"source_lock_probed\":%s,", lock_probed ? "true" : "false");
+    printf("\"source_lock_state\":"); print_json_str(lock_probed ? ext4_source_lock_state_name(slk->state) : "unknown");
+    printf(",\"source_lock_error\":%u,", slk->win32_error);
+    printf("\"wsl_enum_ran\":%s,", wsl_enum_ran ? "true" : "false");
+    printf("\"wsl_available\":%s,", wp->available ? "true" : "false");
+    printf("\"wsl_running_count\":%d,", wp->running_count);
+    for (i = 0; i < wp->running_count && i < WSL_PROBE_MAX_NAMES; i++) names[i] = wp->running_names[i];
+    printf("\"wsl_running\":"); print_json_str_array(names, (size_t)(wp->running_count > 0 ? wp->running_count : 0));
+    printf(",\"wsl_running_truncated\":%s,", wp->truncated ? "true" : "false");
+    printf("\"wsl_timed_out\":%s,", wp->timed_out ? "true" : "false");
+    printf("\"wsl_error\":"); print_json_str(wp->last_error);
+    printf(",\"conflict\":%s,", conflict ? "true" : "false");
+    printf("\"severity\":"); print_json_str(severity);
+    printf(",\"hint\":"); print_json_str(hint);
+    printf("}");
+}
+
+static void print_wsl_precheck_text(const char *src,
+                                    const source_lock_probe_t *slk,
+                                    const wsl_probe_t *wp,
+                                    int lock_probed,
+                                    int conflict,
+                                    const char *severity) {
+    int i;
+    int shown = 0;
+
+    if (lock_probed && slk->state == SOURCE_LOCK_FREE && wp->running_count <= 0) {
+        printf("\n[WSL2 / Source Lock Precheck] source is not exclusively opened (WSL2: %s)\n",
+               wp->available ? "not running" : "not available");
+        return;
+    }
+
+    printf("\n[WSL2 / Source Lock Precheck] %s\n", (src && src[0] != '\0') ? src : "(no --source: WSL2 enumeration only)");
+    if (lock_probed) {
+        printf("  Source Lock         : %s", ext4_source_lock_state_name(slk->state));
+        if (slk->win32_error != 0) printf(" (Win32 error %u)", slk->win32_error);
+        printf("\n");
+    } else {
+        printf("  Source Lock         : not probed\n");
+    }
+
+    if (!wp->available && wp->running_count < 0) {
+        printf("  WSL2 Running        : unavailable (%s)\n", wp->last_error[0] ? wp->last_error : "wsl.exe not found");
+    } else if (wp->running_count < 0) {
+        printf("  WSL2 Running        : unknown (%s)\n", wp->timed_out ? "wsl.exe timeout" : "wsl.exe reported an error");
+    } else {
+        printf("  WSL2 Running        : %d distro(s)", wp->running_count);
+        for (i = 0; i < wp->running_count && i < WSL_PROBE_MAX_NAMES; i++) {
+            printf("%s %s", shown ? "," : " -", wp->running_names[i]);
+            shown++;
+        }
+        if (wp->truncated) printf(" ...");
+        printf("\n");
+    }
+
+    printf("  Conflict            : %s\n",
+           conflict ? "YES - do NOT mount while exclusively opened" : "no");
+    printf("  Severity            : %s\n", severity);
+    if (conflict) {
+        printf("  Action              : wsl --shutdown  ->  Mount-VHD -ReadOnly  ->  zeroext4 mount --ro-fast\n");
+    }
+    printf("  Note                : a volume already mounted by ZeroExt4/WinFsp reports BUSY; use --no-wsl-precheck\n");
+}
+
 static int cmd_doctor(int argc, char **argv) {
     if (has_flag(argc, argv, "--help") || has_flag(argc, argv, "-h")) {
         print_usage();
@@ -1601,6 +1693,8 @@ static int cmd_doctor(int argc, char **argv) {
     const char *overlay_dir = parse_str_opt(argc, argv, "--overlay", NULL);
     int case_sensitive = has_flag(argc, argv, "--case-sensitive");
     int json = has_flag(argc, argv, "--json");
+    int wsl_precheck_force = has_flag(argc, argv, "--wsl-precheck");
+    int wsl_precheck_disabled = has_flag(argc, argv, "--no-wsl-precheck");
 
     int elevated = winfsp_driver_is_process_elevated();
     char winfsp_dll[512] = {0};
@@ -1668,6 +1762,49 @@ static int cmd_doctor(int argc, char **argv) {
         }
     }
 
+    /* --- WSL2 / source lock precheck (Phase 4) ---------------------------------
+     * Auto-triggered for image/VHDX sources and physical disks; --wsl-precheck forces
+     * it, --no-wsl-precheck disables it. wsl.exe is only enumerated when the source is
+     * exclusively opened (or when explicitly requested) to avoid needless subprocesses. */
+    int is_phys_source = (src && src[0] != '\0' &&
+                          _strnicmp(src, "\\\\.\\PhysicalDrive", 17) == 0);
+    int lock_probed = 0;
+    int wsl_enum_ran = 0;
+    source_lock_probe_t slk;
+    wsl_probe_t wp;
+    memset(&slk, 0, sizeof(slk));
+    memset(&wp, 0, sizeof(wp));
+    wp.running_count = -1;
+
+    if (!wsl_precheck_disabled) {
+        if (src && src[0] != '\0' &&
+            (wsl_precheck_force || src_ext_is_image_like(src) || is_phys_source)) {
+            ext4_probe_source_lock(src, &slk);
+            lock_probed = 1;
+        }
+        if (wsl_precheck_force || (lock_probed && slk.state == SOURCE_LOCK_BUSY)) {
+            ext4_probe_wsl_running(&wp);
+            wsl_enum_ran = 1;
+        }
+    }
+
+    int wsl_conflict = (lock_probed && slk.state == SOURCE_LOCK_BUSY) ? 1 : 0;
+    const char *wsl_severity = "info";
+    const char *wsl_hint = "No WSL2 / exclusive-access conflict detected.";
+    if (wsl_conflict) {
+        wsl_severity = "error";
+        wsl_hint = "Target source is exclusively opened by another process. Run `wsl --shutdown` "
+                   "(or stop the VM / dismount the VHDX) and mount it read-only via `Mount-VHD -ReadOnly`.";
+    } else if (lock_probed && (slk.state == SOURCE_LOCK_DENIED || slk.state == SOURCE_LOCK_UNKNOWN)) {
+        wsl_severity = "warn";
+        wsl_hint = "Exclusive-access state could not be determined. Run `zeroext4 doctor` as "
+                   "Administrator for a definitive result, or use --no-wsl-precheck to skip this check.";
+    } else if (wp.running_count > 0) {
+        wsl_severity = "warn";
+        wsl_hint = "WSL2 distros are running while the target source is currently free. Stop them "
+                   "with `wsl --shutdown` before mounting the VHDX / disk image.";
+    }
+
     int has_overlay = (overlay_dir && overlay_dir[0] != '\0');
     overlay_upper_check_t ov_chk;
     memset(&ov_chk, 0, sizeof(ov_chk));
@@ -1699,6 +1836,14 @@ static int cmd_doctor(int argc, char **argv) {
     }
     if (has_overlay && !ov_chk.can_mount) {
         has_error = 1;
+    }
+    if (wsl_conflict) {
+        has_error = 1;
+    } else if (lock_probed &&
+               (slk.state == SOURCE_LOCK_DENIED || slk.state == SOURCE_LOCK_UNKNOWN)) {
+        has_warn = 1;
+    } else if (wp.running_count > 0) {
+        has_warn = 1;
     }
 
     const char *overall = has_error ? "error" : (has_warn ? "warn" : "ok");
@@ -1746,6 +1891,12 @@ static int cmd_doctor(int argc, char **argv) {
             printf("\"reason\":"); print_json_str(ov_chk.reason);
             printf("}");
         }
+
+        if (lock_probed || wsl_enum_ran) {
+            printf(",");
+            print_wsl_precheck_json(&slk, &wp, lock_probed, wsl_enum_ran,
+                                    wsl_conflict, wsl_severity, wsl_hint);
+        }
         printf("}\n");
         fflush(stdout);
     } else {
@@ -1785,6 +1936,10 @@ static int cmd_doctor(int argc, char **argv) {
                        advice.read_write_allowed ? "yes" : "no");
                 printf("    RW note         : %s\n", advice.rw_reason);
             }
+        }
+
+        if (lock_probed || wsl_enum_ran) {
+            print_wsl_precheck_text(src, &slk, &wp, lock_probed, wsl_conflict, wsl_severity);
         }
 
         if (has_overlay) {

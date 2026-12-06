@@ -52,6 +52,18 @@ namespace ZeroExt4.Gui.Views
                     MessageBoxImage.Warning);
                 return r == MessageBoxResult.Yes;
             };
+
+            _vm.ConfirmWslConflictCallback = (sourcePath, runningDistros) =>
+            {
+                MessageBoxResult r = MessageBox.Show(
+                    this,
+                    LocalizationService.Format("Str_DoctorWslConfirmMsgFmt", sourcePath, runningDistros),
+                    LocalizationService.Get("Str_DoctorWslConfirmTitle"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No);
+                return r == MessageBoxResult.Yes;
+            };
         }
 
         public void ForceCloseWithoutTray()

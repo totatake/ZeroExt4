@@ -367,6 +367,13 @@
     <sys:String x:Key="Str_DoctorHint">「診断を実行 (doctor)」を押すと WinFsp ランタイム・管理者権限・選択ボリュームの健全性・Overlay Upperdir 整合性を一括診断します。</sys:String>
     <sys:String x:Key="Str_StatusDoctorDoneFmt">診断完了 ({0})</sys:String>
     <sys:String x:Key="Str_StatusDoctorErrFmt">診断エラー: {0}</sys:String>
+    <sys:String x:Key="Str_DoctorWslBusyFmt">wsl/lock=競合検出 (占有中; 稼働中 WSL: {0}) — {1}</sys:String>
+    <sys:String x:Key="Str_DoctorWslWarnFmt">wsl/lock=警告 ({0}) — {1}</sys:String>
+    <sys:String x:Key="Str_DoctorWslFree">wsl/lock=OK (排他ロックなし)</sys:String>
+    <sys:String x:Key="Str_DoctorWslNoneRunning">なし</sys:String>
+    <sys:String x:Key="Str_DoctorWslConfirmTitle">WSL2 / 排他ロック競合の警告</sys:String>
+    <sys:String x:Key="Str_DoctorWslConfirmMsgFmt">選択されたソース '{0}' は他プロセス（稼働中 WSL2 等: {1}）により排他オープンされている可能性があります。&#x0a;&#x0a;稼働中のままマウントするとデータ破損のおそれがあります。推奨手順:&#x0a;1. 'wsl --shutdown' で WSL2 を停止&#x0a;2. VHDX 参照時は Read-Only でマウント&#x0a;&#x0a;それでもマウントを続行しますか？</sys:String>
+    <sys:String x:Key="Str_StatusMountCancelledWsl">WSL2 / 排他ロック競合の確認によりマウントを中止しました。</sys:String>
 
     <!-- Phase 2 Overlay Tools -->
     <sys:String x:Key="Str_CoreOverlayFailFmt">Overlay コマンドに失敗しました (exit={0}): {1}</sys:String>

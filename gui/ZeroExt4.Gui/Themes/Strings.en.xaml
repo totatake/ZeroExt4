@@ -367,6 +367,13 @@
     <sys:String x:Key="Str_DoctorHint">Click "Run Diagnostics (doctor)" to check WinFsp runtime, elevation, selected volume health, and Overlay upperdir status.</sys:String>
     <sys:String x:Key="Str_StatusDoctorDoneFmt">Diagnostics complete ({0})</sys:String>
     <sys:String x:Key="Str_StatusDoctorErrFmt">Diagnostics error: {0}</sys:String>
+    <sys:String x:Key="Str_DoctorWslBusyFmt">wsl/lock=CONFLICT (BUSY; running WSL: {0}) — {1}</sys:String>
+    <sys:String x:Key="Str_DoctorWslWarnFmt">wsl/lock=WARN ({0}) — {1}</sys:String>
+    <sys:String x:Key="Str_DoctorWslFree">wsl/lock=OK (free)</sys:String>
+    <sys:String x:Key="Str_DoctorWslNoneRunning">none</sys:String>
+    <sys:String x:Key="Str_DoctorWslConfirmTitle">WSL2 / Exclusive Lock Conflict Detected</sys:String>
+    <sys:String x:Key="Str_DoctorWslConfirmMsgFmt">The selected source '{0}' appears to be exclusively opened by another process (running WSL2: {1}).&#x0a;&#x0a;Mounting an active VHDX/disk can corrupt data. Recommended steps:&#x0a;1. Run 'wsl --shutdown'&#x0a;2. Mount Read-Only if inspecting a VHDX&#x0a;&#x0a;Continue mounting anyway?</sys:String>
+    <sys:String x:Key="Str_StatusMountCancelledWsl">Mount cancelled due to WSL2 / exclusive lock conflict.</sys:String>
 
     <!-- Phase 2 Overlay Tools -->
     <sys:String x:Key="Str_CoreOverlayFailFmt">Overlay command failed (exit={0}): {1}</sys:String>

@@ -2,6 +2,8 @@
 #include "../src/disk/partition_table.h"
 #include "../src/disk/superblock_probe.h"
 #include "../src/disk/fsck_lite.h"
+#include "../src/disk/source_lock_probe.h"
+#include "../src/disk/wsl_probe.h"
 #include "../src/vfs/ext4_vfs.h"
 #include "../src/io/win32_io.h"
 #include <errno.h>
@@ -796,6 +798,116 @@ static int test_space_calculation_and_rw_feature_gates(void) {
     return 0;
 }
 
+static int test_source_lock_probe_free(void) {
+    char img_path[MAX_PATH];
+    source_lock_probe_t slk;
+    FILE *fp;
+
+    test_make_temp_path(img_path, sizeof(img_path), "source_lock_free.img");
+    DeleteFileA(img_path);
+    fp = fopen(img_path, "wb");
+    TEST_ASSERT(fp != NULL);
+    fwrite("ZEROEXT4SOURCELOCK", 1, 18, fp);
+    fclose(fp);
+
+    TEST_ASSERT_EQ_INT(0, ext4_probe_source_lock(img_path, &slk));
+    TEST_ASSERT_EQ_INT(SOURCE_LOCK_FREE, slk.state);
+    TEST_ASSERT_EQ_INT(0, slk.win32_error);
+    TEST_ASSERT(strcmp(slk.path, img_path) == 0);
+    TEST_ASSERT(strcmp(ext4_source_lock_state_name(SOURCE_LOCK_FREE), "free") == 0);
+
+    /* Probe must not create, delete or alter the file. */
+    fp = fopen(img_path, "rb");
+    TEST_ASSERT(fp != NULL);
+    fclose(fp);
+    DeleteFileA(img_path);
+    return 0;
+}
+
+static int test_source_lock_probe_busy(void) {
+    char img_path[MAX_PATH];
+    wchar_t wpath[MAX_PATH];
+    source_lock_probe_t slk;
+    HANDLE holder;
+    FILE *fp;
+
+    test_make_temp_path(img_path, sizeof(img_path), "source_lock_busy.img");
+    DeleteFileA(img_path);
+    fp = fopen(img_path, "wb");
+    TEST_ASSERT(fp != NULL);
+    fwrite("ZEROEXT4SOURCELOCK", 1, 18, fp);
+    fclose(fp);
+
+    MultiByteToWideChar(CP_UTF8, 0, img_path, -1, wpath, MAX_PATH);
+    holder = CreateFileW(wpath, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    TEST_ASSERT(holder != INVALID_HANDLE_VALUE);
+
+    TEST_ASSERT_EQ_INT(0, ext4_probe_source_lock(img_path, &slk));
+    TEST_ASSERT_EQ_INT(SOURCE_LOCK_BUSY, slk.state);
+    TEST_ASSERT_EQ_INT(ERROR_SHARING_VIOLATION, slk.win32_error);
+    TEST_ASSERT(strcmp(ext4_source_lock_state_name(SOURCE_LOCK_BUSY), "busy") == 0);
+
+    CloseHandle(holder);
+
+    /* After the holder releases the file the same probe reports FREE. */
+    TEST_ASSERT_EQ_INT(0, ext4_probe_source_lock(img_path, &slk));
+    TEST_ASSERT_EQ_INT(SOURCE_LOCK_FREE, slk.state);
+
+    DeleteFileA(img_path);
+    return 0;
+}
+
+static int test_source_lock_probe_missing(void) {
+    char img_path[MAX_PATH];
+    source_lock_probe_t slk;
+
+    test_make_temp_path(img_path, sizeof(img_path), "source_lock_missing.img");
+    DeleteFileA(img_path);
+
+    TEST_ASSERT_EQ_INT(0, ext4_probe_source_lock(img_path, &slk));
+    TEST_ASSERT(slk.state == SOURCE_LOCK_UNKNOWN || slk.state == SOURCE_LOCK_DENIED);
+    TEST_ASSERT(slk.win32_error != 0);
+
+    /* NULL / empty arguments must not crash. */
+    TEST_ASSERT(ext4_probe_source_lock(NULL, &slk) == -1);
+    TEST_ASSERT(ext4_probe_source_lock("", &slk) == -1);
+    TEST_ASSERT(ext4_probe_source_lock(img_path, NULL) == -1);
+    return 0;
+}
+
+static int test_wsl_probe_does_not_block(void) {
+    wsl_probe_t wp;
+    DWORD start = GetTickCount();
+    int rc;
+
+    TEST_ASSERT(ext4_probe_wsl_running(NULL) == -1);
+
+    /* Verify parser across --quiet, legacy headers, (Default), and error prose. */
+    memset(&wp, 0, sizeof(wp));
+    ext4_parse_wsl_running_output(&wp, "  * Ubuntu-22.04 (Default)\r\n  Debian\r\n");
+    TEST_ASSERT_EQ_INT(2, wp.running_count);
+    TEST_ASSERT(strcmp(wp.running_names[0], "Ubuntu-22.04") == 0);
+    TEST_ASSERT(strcmp(wp.running_names[1], "Debian") == 0);
+
+    memset(&wp, 0, sizeof(wp));
+    ext4_parse_wsl_running_output(&wp,
+        "Windows Subsystem for Linux Distributions:\r\nUbuntu\r\n  Wsl/E_ACCESSDENIED\r\n");
+    TEST_ASSERT_EQ_INT(1, wp.running_count);
+    TEST_ASSERT(strcmp(wp.running_names[0], "Ubuntu") == 0);
+
+    rc = ext4_probe_wsl_running(&wp);
+    TEST_ASSERT(rc == 0 || rc == -1);
+    TEST_ASSERT(GetTickCount() - start < 6000u);
+    TEST_ASSERT(wp.running_count >= -1);
+    TEST_ASSERT(wp.running_count <= 0 || wp.available == 1);
+    if (wp.timed_out) TEST_ASSERT(wp.running_count == -1);
+    if (wp.running_count > 0) {
+        TEST_ASSERT(wp.available == 1);
+        TEST_ASSERT(wp.running_names[0][0] != '\0');
+    }
+    return 0;
+}
+
 int run_suite_partition_and_probe(void) {
     int suite_failures = 0;
     RUN_TEST(test_gpt_disk_and_embedded_ext4);
@@ -804,6 +916,10 @@ int run_suite_partition_and_probe(void) {
     RUN_TEST(test_probe_extended_diagnostics_and_mount_advice);
     RUN_TEST(test_unsupported_feature_detection_and_ignore_csum);
     RUN_TEST(test_fsck_lite_clean_and_corruptions);
+    RUN_TEST(test_source_lock_probe_free);
+    RUN_TEST(test_source_lock_probe_busy);
+    RUN_TEST(test_source_lock_probe_missing);
+    RUN_TEST(test_wsl_probe_does_not_block);
     RUN_TEST(test_space_calculation_and_rw_feature_gates);
     return suite_failures;
 }

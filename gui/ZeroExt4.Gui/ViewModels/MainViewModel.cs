@@ -164,6 +164,8 @@ namespace ZeroExt4.Gui.ViewModels
         private bool _isMounting;
         private bool _isRunningDoctor;
         private string _doctorSummary = string.Empty;
+        private string? _lastDoctorSourcePath;
+        private DoctorWslInfo? _lastDoctorWsl;
         private bool _showNonExtPartitions;
         private bool _isDarkTheme;
         private string _languageSetting = "auto";
@@ -235,6 +237,7 @@ namespace ZeroExt4.Gui.ViewModels
 
         public Action<string, string, string?>? ShowErrorNotification { get; set; }
         public Func<ActiveMountInfo, bool>? ConfirmForceKillCallback { get; set; }
+        public Func<string, string, bool>? ConfirmWslConflictCallback { get; set; }
 
         public MainViewModel(
             SettingsService settingsService,
@@ -1255,6 +1258,42 @@ namespace ZeroExt4.Gui.ViewModels
             if (!CanMount) return;
 
             MountRequest req = BuildCurrentMountRequest();
+
+            bool isVhdx = req.SourcePath.EndsWith(".vhdx", StringComparison.OrdinalIgnoreCase) ||
+                          req.SourcePath.EndsWith(".vhd", StringComparison.OrdinalIgnoreCase);
+            DoctorWslInfo? wslInfo = string.Equals(_lastDoctorSourcePath, req.SourcePath, StringComparison.OrdinalIgnoreCase)
+                ? _lastDoctorWsl
+                : null;
+            if (isVhdx && wslInfo == null && HasCoreExe)
+            {
+                try
+                {
+                    DoctorResponse doc = await _coreClient.RunDoctorAsync(
+                        req.SourcePath, req.PartitionNumber, null, CaseSensitive);
+                    _lastDoctorSourcePath = req.SourcePath;
+                    _lastDoctorWsl = doc.Wsl;
+                    wslInfo = doc.Wsl;
+                }
+                catch
+                {
+                    // Precheck failure must not block mounting non-conflicting volumes.
+                }
+            }
+
+            if (wslInfo?.Conflict == true)
+            {
+                string runningText = wslInfo.WslRunning.Count > 0
+                    ? string.Join(", ", wslInfo.WslRunning)
+                    : LocalizationService.Get("Str_DoctorWslNoneRunning");
+                bool proceed = ConfirmWslConflictCallback?.Invoke(req.SourcePath, runningText) ?? true;
+                if (!proceed)
+                {
+                    AppendLog($"[wsl-precheck] Mount cancelled by user for '{req.SourcePath}' (running WSL: {runningText}).");
+                    StatusMessage = LocalizationService.Get("Str_StatusMountCancelledWsl");
+                    return;
+                }
+            }
+
             SavePresetForSelectedPartition();
 
             IsMounting = true;
@@ -1292,6 +1331,50 @@ namespace ZeroExt4.Gui.ViewModels
             }
         }
 
+        public static string FormatDoctorSummary(DoctorResponse doc)
+        {
+            var lines = new List<string>
+            {
+                $"status={doc.OverallStatus} | elevated={doc.IsElevated} | can_mount_drive={doc.CanMountDrive}",
+                $"winfsp={(doc.WinFsp.Available ? $"OK ({doc.WinFsp.Version})" : "NOT FOUND")}",
+            };
+            if (doc.Source != null)
+            {
+                if (!doc.Source.Readable || !doc.Source.PartitionFound)
+                {
+                    lines.Add($"source=ERROR ({doc.Source.Error})");
+                }
+                else if (doc.Source.Partition != null)
+                {
+                    PartitionInfo p = doc.Source.Partition;
+                    lines.Add($"source={p.FsKind} | journal={p.JournalState} | csum={p.ChecksumSummary} | rec={p.MountAdvice?.RecommendedMode ?? "-"}");
+                }
+            }
+            if (doc.Overlay != null)
+            {
+                lines.Add($"overlay={doc.Overlay.Status} (can_mount={doc.Overlay.CanMount}, marker_ver={doc.Overlay.MarkerVersion})");
+            }
+            if (doc.Wsl != null && doc.Wsl.Probed)
+            {
+                if (doc.Wsl.Conflict)
+                {
+                    string running = doc.Wsl.WslRunning.Count > 0
+                        ? string.Join(", ", doc.Wsl.WslRunning)
+                        : LocalizationService.Get("Str_DoctorWslNoneRunning");
+                    lines.Add(LocalizationService.Format("Str_DoctorWslBusyFmt", running, doc.Wsl.Hint));
+                }
+                else if (string.Equals(doc.Wsl.Severity, "warn", StringComparison.OrdinalIgnoreCase))
+                {
+                    lines.Add(LocalizationService.Format("Str_DoctorWslWarnFmt", doc.Wsl.SourceLockState, doc.Wsl.Hint));
+                }
+                else
+                {
+                    lines.Add(LocalizationService.Get("Str_DoctorWslFree"));
+                }
+            }
+            return string.Join(Environment.NewLine, lines);
+        }
+
         public async Task RunDoctorAsync()
         {
             if (!HasCoreExe || IsRunningDoctor) return;
@@ -1308,31 +1391,13 @@ namespace ZeroExt4.Gui.ViewModels
                 DoctorResponse doc = await _coreClient.RunDoctorAsync(src, part, ovDir, CaseSensitive);
                 IsElevated = doc.IsElevated;
                 IsWinFspAvailable = doc.WinFsp.Available;
+                _lastDoctorSourcePath = src;
+                _lastDoctorWsl = doc.Wsl;
                 OnPropertyChanged(nameof(NonElevatedNoticeVisible));
 
-                var lines = new List<string>
-                {
-                    $"status={doc.OverallStatus} | elevated={doc.IsElevated} | can_mount_drive={doc.CanMountDrive}",
-                    $"winfsp={(doc.WinFsp.Available ? $"OK ({doc.WinFsp.Version})" : "NOT FOUND")}",
-                };
-                if (doc.Source != null)
-                {
-                    if (!doc.Source.Readable || !doc.Source.PartitionFound)
-                    {
-                        lines.Add($"source=ERROR ({doc.Source.Error})");
-                    }
-                    else if (doc.Source.Partition != null)
-                    {
-                        PartitionInfo p = doc.Source.Partition;
-                        lines.Add($"source={p.FsKind} | journal={p.JournalState} | csum={p.ChecksumSummary} | rec={p.MountAdvice?.RecommendedMode ?? "-"}");
-                    }
-                }
-                if (doc.Overlay != null)
-                {
-                    lines.Add($"overlay={doc.Overlay.Status} (can_mount={doc.Overlay.CanMount}, marker_ver={doc.Overlay.MarkerVersion})");
-                }
-                DoctorSummary = string.Join(Environment.NewLine, lines);
-                AppendLog("[doctor] " + string.Join(" ; ", lines));
+                string formatted = FormatDoctorSummary(doc);
+                DoctorSummary = formatted;
+                AppendLog("[doctor] " + formatted.Replace(Environment.NewLine, " ; "));
                 StatusMessage = LocalizationService.Format("Str_StatusDoctorDoneFmt", doc.OverallStatus);
             }
             catch (Exception ex)

@@ -37,6 +37,7 @@ namespace ZeroExt4.Gui.Tests
             Run("TrayIconService_MountUnmountMenuRebuild", Test_TrayIconService_MountUnmountMenuRebuild);
             await RunAsync("LiveCoreCli_InspectAndBrowseIntegration", Test_LiveCoreCli_InspectAndBrowseIntegrationAsync);
             await RunAsync("Phase3_FsckLiteArgsAndLiveIntegration", Test_Phase3_FsckLiteArgsAndLiveIntegrationAsync);
+            Run("Phase4_DoctorWslParsingAndSummary", Test_Phase4_DoctorWslParsingAndSummary);
 
             Console.WriteLine();
             Console.WriteLine($"Summary: passed={_passed}, failed={_failed}");
@@ -1044,6 +1045,75 @@ namespace ZeroExt4.Gui.Tests
             {
                 try { Directory.Delete(tmpDir, recursive: true); } catch { }
             }
+        }
+
+        private static void Test_Phase4_DoctorWslParsingAndSummary()
+        {
+            const string legacyJson = """
+                {
+                  "overall_status": "ok",
+                  "is_elevated": true,
+                  "can_mount_drive": true,
+                  "winfsp": { "available": true, "version": "2.1.0" }
+                }
+                """;
+            DoctorResponse legacyDoc = ZeroExt4CoreClient.ParseDoctorResponse(legacyJson);
+            Assert(legacyDoc.Wsl == null, "legacy doctor JSON has Wsl == null");
+            string legacySummary = MainViewModel.FormatDoctorSummary(legacyDoc);
+            Assert(legacySummary.Contains("winfsp=OK (2.1.0)"), "legacy summary renders cleanly");
+
+            const string conflictJson = """
+                {
+                  "overall_status": "error",
+                  "is_elevated": true,
+                  "can_mount_drive": false,
+                  "winfsp": { "available": true, "version": "2.1.0" },
+                  "wsl": {
+                    "probed": true,
+                    "source_lock_probed": true,
+                    "source_lock_state": "busy",
+                    "source_lock_error": 32,
+                    "wsl_enum_ran": true,
+                    "wsl_available": true,
+                    "wsl_running_count": 1,
+                    "wsl_running": ["Ubuntu-22.04"],
+                    "wsl_running_truncated": false,
+                    "wsl_timed_out": false,
+                    "conflict": true,
+                    "severity": "error",
+                    "hint": "Run wsl --shutdown"
+                  }
+                }
+                """;
+            DoctorResponse busyDoc = ZeroExt4CoreClient.ParseDoctorResponse(conflictJson);
+            Assert(busyDoc.Wsl != null && busyDoc.Wsl.Probed && busyDoc.Wsl.Conflict, "busy wsl conflict parsed");
+            AssertEqual("busy", busyDoc.Wsl!.SourceLockState, "source_lock_state");
+            AssertEqual(1, busyDoc.Wsl.WslRunning.Count, "wsl_running count");
+            AssertEqual("Ubuntu-22.04", busyDoc.Wsl.WslRunning[0], "wsl_running distro");
+            string busySummary = MainViewModel.FormatDoctorSummary(busyDoc);
+            Assert(busySummary.Contains("Ubuntu-22.04") && busySummary.Contains("Run wsl --shutdown"),
+                "busy summary contains running distro and hint");
+
+            const string freeJson = """
+                {
+                  "overall_status": "ok",
+                  "is_elevated": true,
+                  "can_mount_drive": true,
+                  "winfsp": { "available": true, "version": "2.1.0" },
+                  "wsl": {
+                    "probed": true,
+                    "source_lock_probed": true,
+                    "source_lock_state": "free",
+                    "conflict": false,
+                    "severity": "info",
+                    "hint": "No WSL2 / exclusive-access conflict detected."
+                  }
+                }
+                """;
+            DoctorResponse freeDoc = ZeroExt4CoreClient.ParseDoctorResponse(freeJson);
+            Assert(freeDoc.Wsl != null && !freeDoc.Wsl.Conflict, "free wsl parsed");
+            string freeSummary = MainViewModel.FormatDoctorSummary(freeDoc);
+            Assert(freeSummary.Contains("wsl/lock=OK"), "free summary shows OK");
         }
     }
 }

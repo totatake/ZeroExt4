@@ -463,6 +463,51 @@ namespace ZeroExt4.Gui.Models
 
         [JsonPropertyName("overlay")]
         public DoctorOverlayInfo? Overlay { get; set; }
+
+        [JsonPropertyName("wsl")]
+        public DoctorWslInfo? Wsl { get; set; }
+    }
+
+    public sealed class DoctorWslInfo
+    {
+        [JsonPropertyName("probed")]
+        public bool Probed { get; set; }
+
+        [JsonPropertyName("source_lock_probed")]
+        public bool SourceLockProbed { get; set; }
+
+        [JsonPropertyName("source_lock_state")]
+        public string SourceLockState { get; set; } = string.Empty;
+
+        [JsonPropertyName("source_lock_error")]
+        public uint SourceLockError { get; set; }
+
+        [JsonPropertyName("wsl_enum_ran")]
+        public bool WslEnumRan { get; set; }
+
+        [JsonPropertyName("wsl_available")]
+        public bool WslAvailable { get; set; }
+
+        [JsonPropertyName("wsl_running_count")]
+        public int WslRunningCount { get; set; }
+
+        [JsonPropertyName("wsl_running")]
+        public List<string> WslRunning { get; set; } = new List<string>();
+
+        [JsonPropertyName("wsl_running_truncated")]
+        public bool WslRunningTruncated { get; set; }
+
+        [JsonPropertyName("wsl_timed_out")]
+        public bool WslTimedOut { get; set; }
+
+        [JsonPropertyName("conflict")]
+        public bool Conflict { get; set; }
+
+        [JsonPropertyName("severity")]
+        public string Severity { get; set; } = string.Empty;
+
+        [JsonPropertyName("hint")]
+        public string Hint { get; set; } = string.Empty;
     }
 
     public sealed class DoctorWinFspInfo
