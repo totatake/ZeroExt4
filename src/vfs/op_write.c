@@ -7,6 +7,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+static errcode_t touch_write_and_refresh_stat(ext4_vfs_ctx_t *ctx, ext2_ino_t ino,
+                                              struct ext2_inode_large *full_ino,
+                                              const char *leaf_name,
+                                              ext4_stat_t *out_st, ext2_off64_t *out_fsize) {
+    errcode_t retval;
+    *out_fsize = (ext2_off64_t)EXT2_I_SIZE(full_ino);
+    ext4_inode_touch_times(full_ino, 0, 1, 1);
+    retval = ext2fs_write_inode_full(ctx->fs, ino, (struct ext2_inode *)full_ino, sizeof(*full_ino));
+    if (retval == 0 && out_st) {
+        ext4_fill_stat_from_inode(ctx, ino, full_ino, leaf_name, out_st);
+    }
+    return retval;
+}
+
 static errcode_t ext4_vfs_write_extents(ext4_vfs_ctx_t *ctx, ext2_ino_t ino,
                                         struct ext2_inode_large *full_ino,
                                         const void *buf, uint64_t start_pos,
@@ -314,12 +328,8 @@ int ext4_vfs_write_stat(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, const void *buf, ui
                             retval = ext2fs_read_inode_full(ctx->fs, ino, (struct ext2_inode *)&full_ino, sizeof(full_ino));
                         }
                         if (retval == 0) {
-                            fsize = EXT2_I_SIZE(&full_ino);
-                            ext4_inode_touch_times(&full_ino, 0, 1, 1);
-                            retval = ext2fs_write_inode_full(ctx->fs, ino, (struct ext2_inode *)&full_ino, sizeof(full_ino));
-                            if (retval == 0 && out_st) {
-                                ext4_fill_stat_from_inode(ctx, ino, &full_ino, leaf_name, out_st);
-                            }
+                            retval = touch_write_and_refresh_stat(ctx, ino, &full_ino, leaf_name,
+                                                                  out_st, &fsize);
                         }
                     }
                     if (file) {
@@ -328,23 +338,18 @@ int ext4_vfs_write_stat(ext4_vfs_ctx_t *ctx, ext2_ino_t ino, const void *buf, ui
                 }
             } else if (retval == 0) {
                 if (written == 0 && write_to_eof) {
-                    fsize = EXT2_I_SIZE(&full_ino);
-                    ext4_inode_touch_times(&full_ino, 0, 1, 1);
-                    retval = ext2fs_write_inode_full(ctx->fs, ino, (struct ext2_inode *)&full_ino, sizeof(full_ino));
+                    retval = touch_write_and_refresh_stat(ctx, ino, &full_ino, leaf_name,
+                                                          out_st, &fsize);
                 } else {
                     fsize = EXT2_I_SIZE(&full_ino);
-                }
-                if (retval == 0 && out_st) {
-                    ext4_fill_stat_from_inode(ctx, ino, &full_ino, leaf_name, out_st);
+                    if (out_st) {
+                        ext4_fill_stat_from_inode(ctx, ino, &full_ino, leaf_name, out_st);
+                    }
                 }
             }
         } else {
-            fsize = EXT2_I_SIZE(&full_ino);
-            ext4_inode_touch_times(&full_ino, 0, 1, 1);
-            retval = ext2fs_write_inode_full(ctx->fs, ino, (struct ext2_inode *)&full_ino, sizeof(full_ino));
-            if (retval == 0 && out_st) {
-                ext4_fill_stat_from_inode(ctx, ino, &full_ino, leaf_name, out_st);
-            }
+            retval = touch_write_and_refresh_stat(ctx, ino, &full_ino, leaf_name,
+                                                  out_st, &fsize);
         }
     }
     ztrace_srw_release_exclusive(&ctx->rwlock, &lg);

@@ -1209,6 +1209,32 @@ const char *overlay_upper_status_name(overlay_upper_status_t status) {
     }
 }
 
+static void set_corrupt_marker(overlay_upper_check_t *out, const char *reason) {
+    out->status = OV_UPPER_CORRUPT_MARKER;
+    out->marker_version = -1;
+    out->can_mount = 0;
+    strcpy_s(out->reason, sizeof(out->reason), reason);
+}
+
+static void set_marker_match_result(overlay_upper_check_t *out, int id_match, int cs_match,
+                                    overlay_upper_status_t ok_status, const char *ok_reason) {
+    if (id_match && cs_match) {
+        out->status = ok_status;
+        out->can_mount = 1;
+        strcpy_s(out->reason, sizeof(out->reason), ok_reason);
+    } else if (id_match && !cs_match) {
+        out->status = OV_UPPER_MISMATCH_CASE_MODE;
+        out->can_mount = 0;
+        strcpy_s(out->reason, sizeof(out->reason),
+                 "Overlay upperdir .wh.__ext4_lower_id has a different --case-sensitive mode.");
+    } else {
+        out->status = OV_UPPER_MISMATCH_LOWER;
+        out->can_mount = 0;
+        strcpy_s(out->reason, sizeof(out->reason),
+                 "Overlay upperdir belongs to a different lower ext4 filesystem (.wh.__ext4_lower_id mismatch).");
+    }
+}
+
 static void parse_v2_marker(const char *stored, const overlay_lower_identity_t *expected,
                             overlay_upper_check_t *out) {
     char copy[512];
@@ -1272,11 +1298,8 @@ static void parse_v2_marker(const char *stored, const overlay_lower_identity_t *
     }
 
     if (seen != 0x7FU) {
-        out->status = OV_UPPER_CORRUPT_MARKER;
-        out->marker_version = -1;
-        out->can_mount = 0;
-        strcpy_s(out->reason, sizeof(out->reason),
-                 "Corrupted .wh.__ext4_lower_id v2 marker (malformed or missing fields); overlay RW refused.");
+        set_corrupt_marker(out,
+                           "Corrupted .wh.__ext4_lower_id v2 marker (malformed or missing fields); overlay RW refused.");
         return;
     }
 
@@ -1296,21 +1319,8 @@ static void parse_v2_marker(const char *stored, const overlay_lower_identity_t *
                         part_off == expected->partition_offset &&
                         part_size == expected->partition_size);
         int cs_match = (cs == (expected->case_sensitive ? 1 : 0));
-        if (id_match && cs_match) {
-            out->status = OV_UPPER_OK_MATCH_V2;
-            out->can_mount = 1;
-            strcpy_s(out->reason, sizeof(out->reason), "Overlay upperdir matches lower filesystem (v2).");
-        } else if (id_match && !cs_match) {
-            out->status = OV_UPPER_MISMATCH_CASE_MODE;
-            out->can_mount = 0;
-            strcpy_s(out->reason, sizeof(out->reason),
-                     "Overlay upperdir .wh.__ext4_lower_id has a different --case-sensitive mode.");
-        } else {
-            out->status = OV_UPPER_MISMATCH_LOWER;
-            out->can_mount = 0;
-            strcpy_s(out->reason, sizeof(out->reason),
-                     "Overlay upperdir belongs to a different lower ext4 filesystem (.wh.__ext4_lower_id mismatch).");
-        }
+        set_marker_match_result(out, id_match, cs_match, OV_UPPER_OK_MATCH_V2,
+                                "Overlay upperdir matches lower filesystem (v2).");
     }
 }
 
@@ -1325,11 +1335,7 @@ static void parse_v1_marker(const char *stored, const overlay_lower_identity_t *
     char *p;
 
     if (strlen(stored) >= sizeof(copy)) {
-        out->status = OV_UPPER_CORRUPT_MARKER;
-        out->marker_version = -1;
-        out->can_mount = 0;
-        strcpy_s(out->reason, sizeof(out->reason),
-                 "Corrupted .wh.__ext4_lower_id v1 marker; overlay RW refused.");
+        set_corrupt_marker(out, "Corrupted .wh.__ext4_lower_id v1 marker; overlay RW refused.");
         return;
     }
     strcpy_s(copy, sizeof(copy), stored);
@@ -1352,11 +1358,7 @@ static void parse_v1_marker(const char *stored, const overlay_lower_identity_t *
         parse_strict_u32(parts[2], &bsize) != 0 ||
         bsize < 1024U ||
         (part_cnt == 4 && strcmp(parts[3], "cs") != 0)) {
-        out->status = OV_UPPER_CORRUPT_MARKER;
-        out->marker_version = -1;
-        out->can_mount = 0;
-        strcpy_s(out->reason, sizeof(out->reason),
-                 "Corrupted .wh.__ext4_lower_id marker syntax; overlay RW refused.");
+        set_corrupt_marker(out, "Corrupted .wh.__ext4_lower_id marker syntax; overlay RW refused.");
         return;
     }
 
@@ -1374,22 +1376,8 @@ static void parse_v1_marker(const char *stored, const overlay_lower_identity_t *
                         blocks == expected->blocks_count &&
                         bsize == expected->block_size);
         int cs_match = (cs == (expected->case_sensitive ? 1 : 0));
-        if (id_match && cs_match) {
-            out->status = OV_UPPER_OK_MATCH_V1;
-            out->can_mount = 1;
-            strcpy_s(out->reason, sizeof(out->reason),
-                     "Overlay upperdir matches lower filesystem (legacy v1 marker).");
-        } else if (id_match && !cs_match) {
-            out->status = OV_UPPER_MISMATCH_CASE_MODE;
-            out->can_mount = 0;
-            strcpy_s(out->reason, sizeof(out->reason),
-                     "Overlay upperdir .wh.__ext4_lower_id has a different --case-sensitive mode.");
-        } else {
-            out->status = OV_UPPER_MISMATCH_LOWER;
-            out->can_mount = 0;
-            strcpy_s(out->reason, sizeof(out->reason),
-                     "Overlay upperdir belongs to a different lower ext4 filesystem (.wh.__ext4_lower_id mismatch).");
-        }
+        set_marker_match_result(out, id_match, cs_match, OV_UPPER_OK_MATCH_V1,
+                                "Overlay upperdir matches lower filesystem (legacy v1 marker).");
     }
 }
 
@@ -1449,11 +1437,7 @@ void overlay_check_upper_dir(const char *upper_dir_utf8,
         CloseHandle(hr);
 
         if (!ok || !ok_sz || fsz.QuadPart <= 0 || fsz.QuadPart > 510 || got == 0 || got > 510) {
-            out->status = OV_UPPER_CORRUPT_MARKER;
-            out->marker_version = -1;
-            out->can_mount = 0;
-            strcpy_s(out->reason, sizeof(out->reason),
-                     "Corrupted or oversized .wh.__ext4_lower_id marker file; overlay RW refused.");
+            set_corrupt_marker(out, "Corrupted or oversized .wh.__ext4_lower_id marker file; overlay RW refused.");
             return;
         }
         stored[got] = '\0';
@@ -1470,11 +1454,8 @@ void overlay_check_upper_dir(const char *upper_dir_utf8,
                 }
             }
             if (bad_char) {
-                out->status = OV_UPPER_CORRUPT_MARKER;
-                out->marker_version = -1;
-                out->can_mount = 0;
-                strcpy_s(out->reason, sizeof(out->reason),
-                         "Corrupted .wh.__ext4_lower_id marker (invalid characters or empty); overlay RW refused.");
+                set_corrupt_marker(out,
+                                   "Corrupted .wh.__ext4_lower_id marker (invalid characters or empty); overlay RW refused.");
                 return;
             }
         }
@@ -1502,11 +1483,7 @@ void overlay_check_upper_dir(const char *upper_dir_utf8,
                                      "Unsupported .wh.__ext4_lower_id marker format version; upgrade ZeroExt4 or use a fresh upperdir.");
                             return;
                         }
-                        out->status = OV_UPPER_CORRUPT_MARKER;
-                        out->marker_version = -1;
-                        out->can_mount = 0;
-                        strcpy_s(out->reason, sizeof(out->reason),
-                                 "Invalid .wh.__ext4_lower_id version tag; overlay RW refused.");
+                        set_corrupt_marker(out, "Invalid .wh.__ext4_lower_id version tag; overlay RW refused.");
                         return;
                     }
                 }
@@ -1520,11 +1497,7 @@ void overlay_check_upper_dir(const char *upper_dir_utf8,
     {
         DWORD err = GetLastError();
         if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
-            out->status = OV_UPPER_CORRUPT_MARKER;
-            out->marker_version = -1;
-            out->can_mount = 0;
-            strcpy_s(out->reason, sizeof(out->reason),
-                     "Failed to read .wh.__ext4_lower_id marker file; overlay RW refused.");
+            set_corrupt_marker(out, "Failed to read .wh.__ext4_lower_id marker file; overlay RW refused.");
             return;
         }
     }

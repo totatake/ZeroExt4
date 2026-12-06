@@ -1161,6 +1161,36 @@ static int parse_required_str_opt(int argc, char **argv, const char *flag,
     return 0;
 }
 
+typedef struct cli_owner_mode_opts {
+    int      inherit_owner;
+    int      has_uid;
+    int      has_gid;
+    int      has_fmode;
+    int      has_dmode;
+    uint32_t uid;
+    uint32_t gid;
+    uint16_t fmode;
+    uint16_t dmode;
+} cli_owner_mode_opts_t;
+
+static int parse_owner_mode_opts(int argc, char **argv, cli_owner_mode_opts_t *out, const char **out_err_msg) {
+    memset(out, 0, sizeof(*out));
+    out->inherit_owner = has_flag(argc, argv, "--inherit-owner") ? 1 : 0;
+    if (parse_u32_strict_opt(argc, argv, "--uid", &out->has_uid, &out->uid) != 0 ||
+        parse_u32_strict_opt(argc, argv, "--gid", &out->has_gid, &out->gid) != 0) {
+        if (out_err_msg) *out_err_msg = "Error: invalid --uid or --gid value (expected 0..4294967295).";
+        return -EINVAL;
+    }
+    if (parse_octal_mode_opt(argc, argv, "--fmode", &out->has_fmode, &out->fmode) != 0 ||
+        parse_octal_mode_opt(argc, argv, "--dmode", &out->has_dmode, &out->dmode) != 0) {
+        if (out_err_msg) {
+            *out_err_msg = "Error: invalid --fmode or --dmode value (expected non-zero octal 0001..7777, e.g. 0644 or 0755).";
+        }
+        return -EINVAL;
+    }
+    return 0;
+}
+
 static int cmd_mount(int argc, char **argv) {
     const char *src = parse_str_opt(argc, argv, "--source", NULL);
     const char *mp = parse_str_opt(argc, argv, "--mountpoint", NULL);
@@ -1185,10 +1215,8 @@ static int cmd_mount(int argc, char **argv) {
     int force_dirty = has_flag(argc, argv, "--force-dirty");
     int ignore_csum_errors = has_flag(argc, argv, "--ignore-csum-errors");
     int case_sensitive = has_flag(argc, argv, "--case-sensitive");
-    int inherit_owner = has_flag(argc, argv, "--inherit-owner");
-    int has_uid = 0, has_gid = 0, has_fmode = 0, has_dmode = 0;
-    uint32_t create_uid = 0, create_gid = 0;
-    uint16_t create_fmode = 0, create_dmode = 0;
+    cli_owner_mode_opts_t owner_opts;
+    const char *owner_err = NULL;
     int json_events = has_flag(argc, argv, "--json-events");
     uint32_t debug_log = has_flag(argc, argv, "--debug") ? (uint32_t)-1 : 0;
     HANDLE stop_event = NULL;
@@ -1198,19 +1226,9 @@ static int cmd_mount(int argc, char **argv) {
         setvbuf(stdout, NULL, _IONBF, 0);
     }
 
-    if (parse_u32_strict_opt(argc, argv, "--uid", &has_uid, &create_uid) != 0 ||
-        parse_u32_strict_opt(argc, argv, "--gid", &has_gid, &create_gid) != 0) {
-        const char *msg = "Error: invalid --uid or --gid value (expected 0..4294967295).";
-        fprintf(stderr, "%s\n", msg);
-        emit_mount_error_json(json_events, "args", -EINVAL, msg);
-        return 1;
-    }
-
-    if (parse_octal_mode_opt(argc, argv, "--fmode", &has_fmode, &create_fmode) != 0 ||
-        parse_octal_mode_opt(argc, argv, "--dmode", &has_dmode, &create_dmode) != 0) {
-        const char *msg = "Error: invalid --fmode or --dmode value (expected non-zero octal 0001..7777, e.g. 0644 or 0755).";
-        fprintf(stderr, "%s\n", msg);
-        emit_mount_error_json(json_events, "args", -EINVAL, msg);
+    if (parse_owner_mode_opts(argc, argv, &owner_opts, &owner_err) != 0) {
+        fprintf(stderr, "%s\n", owner_err);
+        emit_mount_error_json(json_events, "args", -EINVAL, owner_err);
         return 1;
     }
 
@@ -1358,12 +1376,12 @@ static int cmd_mount(int argc, char **argv) {
     cfg.case_insensitive = case_sensitive ? 0 : 1;
     cfg.has_file_info_timeout = has_fi_timeout;
     cfg.file_info_timeout = fi_timeout_ms;
-    cfg.create_uid = create_uid;
-    cfg.create_gid = create_gid;
-    cfg.has_create_gid = has_gid ? 1 : 0;
-    cfg.inherit_owner = inherit_owner ? 1 : 0;
-    cfg.create_fmode = has_fmode ? create_fmode : 0;
-    cfg.create_dmode = has_dmode ? create_dmode : 0;
+    cfg.create_uid = owner_opts.uid;
+    cfg.create_gid = owner_opts.gid;
+    cfg.has_create_gid = owner_opts.has_gid ? 1 : 0;
+    cfg.inherit_owner = owner_opts.inherit_owner;
+    cfg.create_fmode = owner_opts.has_fmode ? owner_opts.fmode : 0;
+    cfg.create_dmode = owner_opts.has_dmode ? owner_opts.dmode : 0;
 
     ext4_vfs_ctx_t *ctx = NULL;
     int rc = ext4_vfs_mount(&cfg, &ctx);
@@ -1820,40 +1838,32 @@ static int cmd_overlay(int argc, char **argv) {
     const char *output_path = parse_str_opt(argc, argv, "--output", NULL);
     uint32_t part = parse_u32_opt(argc, argv, "--partition", 0);
     int case_sensitive = has_flag(argc, argv, "--case-sensitive");
-    int inherit_owner = has_flag(argc, argv, "--inherit-owner");
-    int has_uid = 0, has_gid = 0, has_fmode = 0, has_dmode = 0;
-    uint32_t ov_uid = 0, ov_gid = 0;
-    uint16_t ov_fmode = 0, ov_dmode = 0;
+    cli_owner_mode_opts_t owner_opts;
+    const char *owner_err = NULL;
     overlay_export_options_t ov_opts;
     int yes = has_flag(argc, argv, "--yes");
     int json = has_flag(argc, argv, "--json");
+    ext4_vfs_ctx_t *lower_ctx = NULL;
+    overlay_lower_identity_t lower_id;
+    const overlay_lower_identity_t *expected_ptr = NULL;
+    int exit_code = 1;
 
     if (!upper_dir || !upper_dir[0]) {
         fprintf(stderr, "Missing required --upper <ntfs_upper_dir> option.\n");
         return 1;
     }
 
-    if (parse_u32_strict_opt(argc, argv, "--uid", &has_uid, &ov_uid) != 0 ||
-        parse_u32_strict_opt(argc, argv, "--gid", &has_gid, &ov_gid) != 0) {
-        fprintf(stderr, "Error: invalid --uid or --gid value (expected 0..4294967295).\n");
-        return 1;
-    }
-    if (parse_octal_mode_opt(argc, argv, "--fmode", &has_fmode, &ov_fmode) != 0 ||
-        parse_octal_mode_opt(argc, argv, "--dmode", &has_dmode, &ov_dmode) != 0) {
-        fprintf(stderr, "Error: invalid --fmode or --dmode value (expected non-zero octal 0001..7777).\n");
+    if (parse_owner_mode_opts(argc, argv, &owner_opts, &owner_err) != 0) {
+        fprintf(stderr, "%s\n", owner_err);
         return 1;
     }
     memset(&ov_opts, 0, sizeof(ov_opts));
-    ov_opts.default_uid = ov_uid;
-    ov_opts.default_gid = ov_gid;
-    ov_opts.has_default_gid = has_gid ? 1 : 0;
-    ov_opts.inherit_owner = inherit_owner ? 1 : 0;
-    ov_opts.default_fmode = has_fmode ? ov_fmode : 0;
-    ov_opts.default_dmode = has_dmode ? ov_dmode : 0;
-
-    ext4_vfs_ctx_t *lower_ctx = NULL;
-    overlay_lower_identity_t lower_id;
-    const overlay_lower_identity_t *expected_ptr = NULL;
+    ov_opts.default_uid = owner_opts.uid;
+    ov_opts.default_gid = owner_opts.gid;
+    ov_opts.has_default_gid = owner_opts.has_gid ? 1 : 0;
+    ov_opts.inherit_owner = owner_opts.inherit_owner;
+    ov_opts.default_fmode = owner_opts.has_fmode ? owner_opts.fmode : 0;
+    ov_opts.default_dmode = owner_opts.has_dmode ? owner_opts.dmode : 0;
 
     if (lower_src && lower_src[0] != '\0') {
         ext4_mount_config_t cfg;
@@ -1879,8 +1889,7 @@ static int cmd_overlay(int argc, char **argv) {
         int rc = overlay_tools_scan_ex(upper_dir, lower_ctx, expected_ptr, &ov_opts, collect, &rep);
         if (rc != 0) {
             fprintf(stderr, "overlay %s failed (err=%d).\n", sub, rc);
-            if (lower_ctx) ext4_vfs_unmount(lower_ctx);
-            return 1;
+            goto cleanup;
         }
         if (json) {
             printf("{\"action\":"); print_json_str(sub);
@@ -1937,8 +1946,8 @@ static int cmd_overlay(int argc, char **argv) {
             }
         }
         overlay_tools_free_diff_report(&rep);
-        if (lower_ctx) ext4_vfs_unmount(lower_ctx);
-        return 0;
+        exit_code = 0;
+        goto cleanup;
     }
 
     if (strcmp(sub, "validate") == 0) {
@@ -1946,8 +1955,7 @@ static int cmd_overlay(int argc, char **argv) {
         int rc = overlay_tools_validate(upper_dir, lower_ctx, expected_ptr, &rep);
         if (rc != 0) {
             fprintf(stderr, "overlay validate failed (err=%d).\n", rc);
-            if (lower_ctx) ext4_vfs_unmount(lower_ctx);
-            return 1;
+            goto cleanup;
         }
         if (json) {
             printf("{\"action\":\"validate\"");
@@ -1979,24 +1987,21 @@ static int cmd_overlay(int argc, char **argv) {
                 printf("  [%s] %s (%s): %s\n", iss->severity, iss->code, iss->path, iss->message);
             }
         }
-        int exit_code = rep.valid ? 0 : 1;
+        exit_code = rep.valid ? 0 : 1;
         overlay_tools_free_validate_report(&rep);
-        if (lower_ctx) ext4_vfs_unmount(lower_ctx);
-        return exit_code;
+        goto cleanup;
     }
 
     if (strcmp(sub, "export") == 0) {
         if (!output_path || !output_path[0]) {
             fprintf(stderr, "Missing required --output <archive.tar> option for overlay export.\n");
-            if (lower_ctx) ext4_vfs_unmount(lower_ctx);
-            return 1;
+            goto cleanup;
         }
         overlay_export_summary_t sum;
         int rc = overlay_tools_export_tar_ex(upper_dir, lower_ctx, expected_ptr, &ov_opts, output_path, &sum);
-        if (lower_ctx) ext4_vfs_unmount(lower_ctx);
         if (rc != 0) {
             fprintf(stderr, "overlay export failed (err=%d).\n", rc);
-            return 1;
+            goto cleanup;
         }
         if (json) {
             printf("{\"action\":\"export\"");
@@ -2011,20 +2016,24 @@ static int cmd_overlay(int argc, char **argv) {
             printf("Exported overlay archive '%s' (%llu entries, %llu bytes).\n",
                    output_path, (unsigned long long)sum.exported_entries, (unsigned long long)sum.archive_bytes);
         }
-        return 0;
+        exit_code = 0;
+        goto cleanup;
     }
 
     if (strcmp(sub, "reset") == 0) {
-        if (lower_ctx) ext4_vfs_unmount(lower_ctx);
+        if (lower_ctx) {
+            ext4_vfs_unmount(lower_ctx);
+            lower_ctx = NULL;
+        }
         if (!yes) {
             fprintf(stderr, "Refusing destructive reset without --yes confirmation.\n");
-            return 1;
+            goto cleanup;
         }
         uint64_t removed = 0;
         int rc = overlay_tools_reset_upper(upper_dir, 1, &removed);
         if (rc != 0) {
             fprintf(stderr, "overlay reset failed (err=%d).\n", rc);
-            return 1;
+            goto cleanup;
         }
         if (json) {
             printf("{\"action\":\"reset\"");
@@ -2036,12 +2045,15 @@ static int cmd_overlay(int argc, char **argv) {
             printf("Reset overlay upperdir '%s' (%llu entries removed; .wh.__ext4_lower_id preserved).\n",
                    upper_dir, (unsigned long long)removed);
         }
-        return 0;
+        exit_code = 0;
+        goto cleanup;
     }
 
-    if (lower_ctx) ext4_vfs_unmount(lower_ctx);
     fprintf(stderr, "Unknown overlay subcommand '%s'. Expected status|diff|validate|export|reset.\n", sub);
-    return 1;
+
+cleanup:
+    if (lower_ctx) ext4_vfs_unmount(lower_ctx);
+    return exit_code;
 }
 
 static int cmd_version(int argc, char **argv) {
