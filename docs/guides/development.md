@@ -25,7 +25,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_and_test.ps1 -Clean
 ```
 
 - `-SkipGui` を指定すると C/CMake/CTest のみを実行します。
-- GUI のみ単体ビルド・テストする場合は `.\scripts\build_gui.ps1` を使用します。
+- GUI のみ単体ビルド・テストする場合は `.\scripts\build_gui.ps1` を使用します（`-SelfContained` / `-ReadyToRun` を指定するとランタイム同梱 `publish` を出力でき、`.\scripts\evaluate_dotnet_distribution.ps1` で FD / FD-R2R / SC / SC-R2R のサイズ・起動時間評価を実行できます。[ADR-0016](../adr/0016-gui-distribution-model.md) 参照）。
+- 決定的リリース ZIP と SHA-256 を生成する場合は `.\scripts\package_release.ps1`（[.github/workflows/release.yml](../../.github/workflows/release.yml) で標準 SC 版 + 軽量 `-fd` 版を生成）を使用します。
 
 主な生成物（`build/` 配下）：
 - `build/ext2fs.lib`: e2fsprogs (`lib/et` + `lib/ext2fs`) 静的ライブラリ

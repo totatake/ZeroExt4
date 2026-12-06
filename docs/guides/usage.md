@@ -9,6 +9,9 @@
 
 ## 1. WinFsp ランタイムのインストール
 
+> [!NOTE]
+> GitHub Releases の標準 ZIP（`ZeroExt4-<tag>-win-x64.zip`）は `.NET 10 Desktop Runtime` を同梱した自己完結（Self-Contained）ビルドのため追加の `.NET` 導入なしで起動できます（`.NET 10` 導入済み環境向けの軽量版 `-fd.zip` も併せて公開しています）。ドライバマウントには別途下記の WinFsp ランタイムが必要です。
+
 > [!IMPORTANT]
 > 実機のドライブレター（例: `L:`）や NTFS 空フォルダへマウントするには、事前に **WinFsp ランタイム** がインストールされている必要があります（`zeroext4.exe` が実行時に `winfsp-x64.dll` を自動検出・ロードします）。
 > なお、`ZeroExt4Gui.exe` の「ファイルブラウザ」タブや CLI のオフラインコマンド（`list` / `inspect` / `doctor` / `mkfs` / `ls` / `cat` / `write` 等）は WinFsp なしでも動作します。
@@ -72,7 +75,7 @@ Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\WinFsp" -Name InstallDir
 .\build\zeroext4.exe list
 .\build\zeroext4.exe inspect <image_or_disk> [--partition <N>] [--json]
 .\build\zeroext4.exe fsck-lite <image_or_disk> [--partition <N>] [--json]
-.\build\zeroext4.exe doctor [--source <image_or_disk>] [--partition <N>] [--overlay <ntfs_upper_dir>] [--json]
+.\build\zeroext4.exe doctor [--source <image_or_disk>] [--partition <N>] [--overlay <ntfs_upper_dir>] [--wsl-precheck | --no-wsl-precheck] [--json]
 .\build\zeroext4.exe version [--json]   # または --version / -v
 
 # Overlay Upperdir の差分確認・検証・.tar エクスポート・安全リセット
@@ -177,3 +180,31 @@ Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\WinFsp" -Name InstallDir
 
 > [!NOTE]
 > **管理者権限で実行した場合のドライブ表示について**: 物理ディスクのマウントには管理者権限が必要です。昇格したプロセスが作るドライブレターは通常、昇格セッションからしか見えませんが、`zeroext4` は昇格を検知すると Mount Manager 経由のグローバルドライブ (`\\.\X:`) として登録し、失敗時はデスクトップユーザーのセッションにも定義します（[ADR-0009](../adr/0009-elevated-drive-letter-visibility.md)）。使用済みドライブレターの場合は空き文字を指定してください。
+
+### 3.5 停止済み WSL2 `ext4.vhdx` の安全な参照（`doctor` プリチェック）
+
+WSL2 が起動している間、Linux 側が使用している `ext4.vhdx` は Hyper-V / WSL2 により排他オープンされるため、`zeroext4` の読み取り専用マウントでも共有違反になります。この状態は破損ではなく、WSL2 の正常な動作です。
+
+`doctor` は `.vhd` / `.vhdx` / `.img` / `.raw` または `\\.\PhysicalDriveN` を対象とする場合、マウント可否の判定前に **ソースの排他ロック状態** を検査します（共有フラグなしのテストオープンを行い、結果を `free` / `busy` / `denied` / `unknown` として報告します）。
+
+```powershell
+# VHDX のロック状態を確認（WSL2 が起動中なら busy として報告）
+.\build\zeroext4.exe doctor --source "C:\wsl\ext4.vhdx" --json
+
+# WSL2 の起動中ディストリビューション一覧を必ず照合する場合
+.\build\zeroext4.exe doctor --source "C:\wsl\ext4.vhdx" --wsl-precheck
+
+# 自動プリチェックを無効化する場合
+.\build\zeroext4.exe doctor --source "C:\wsl\ext4.vhdx" --no-wsl-precheck
+```
+
+`busy` と判定された場合は `wsl.exe --list --running --quiet`（内部タイムアウト 3 秒）を実行して起動中のディストリビューションを照合し、`doctor` の総合状態を `error`、`can_mount_drive` を `false` とします。GUI（`ZeroExt4Gui.exe`）でも「診断を実行 (`doctor`)」の結果に `wsl/lock=...` 行を表示するほか、`.vhd` / `.vhdx` マウント開始前や直前診断で競合 (`busy`) を検知した場合は警告確認ダイアログを表示し、誤マウントを抑止します。`denied` / `unknown` は警告として扱い、マウント可否の断定は避け、管理者権限の再実行や `Get-Help about_FileAccess_Permissions` への誘導を案内します。JSON 出力では `wsl` オブジェクト（`source_lock_state`、`wsl_running`、`conflict`、`severity`、`hint` など）として確認できます。
+
+安全な参照手順:
+
+1. `wsl --list --running` で対象ディストリビューションが起動していないことを確認する
+2. `wsl --shutdown` 後に `doctor --source <vhdx>` が `free` を返すことを確認する
+3. `doctor` が `free` を返した場合のみ `zeroext4 mount --ro-fast` 等の読み取り専用マウントを使用する（`--rw-*` は WSL2 側と併用不可）
+
+> [!NOTE]
+> ユースケース全体の解説は [概要 overview.md](../overview.md) §3.6「停止済み WSL2 (`ext4.vhdx`) や Linux バックアップイメージのネイティブ高速検索・参照」、設計詳細と受け入れ条件は [WSL2 / 排他アクセス プリチェック設計 03-wsl2-precheck.md](../design/phase4-packaging/03-wsl2-precheck.md) を参照してください。

@@ -206,3 +206,4 @@ Linux デュアルブート環境や組込みイメージを Windows から扱�
 - **ZeroExt4 が効く理由**: Hyper-V（`Mount-VHD -ReadOnly` 等）＋ `ZeroExt4` で物理ドライブとして Read-Only マウントすれば、Windows ネイティブの I/O と NT キャッシュ（Warm 4KB **`1,019.8 MB/s`** = **`9P` の 62.6 倍**）で高速に検索・閲覧できます。
 - **【厳守】運用上の注意**:
   - **稼働中の WSL2 や仮想マシンがマウントして書き込み中の `.vhdx` / パーティションを同時にマウントしないでください。** 必ず対象 VM / WSL2 を完全停止（`wsl --shutdown`）し、`Mount-VHD -ReadOnly`（またはイメージファイルとしてコピー）したうえで Read-Only マウントしてください。
+  - マウント前に `zeroext4 doctor --source <vhdx>`（`.vhd` / `.vhdx` / `.img` / `.raw` では自動実行）でソースの排他ロック状態（`free` / `busy` / `denied` / `unknown`）と起動中の WSL2 ディストリビューションを照合できます。`busy` は `can_mount_drive: false` として報告されます（詳細は [利用ガイド §3.5](guides/usage.md#35-停止済み-wsl2-ext4vhdx-の安全な参照doctor-プリチェック)、設計は [03-wsl2-precheck.md](design/phase4-packaging/03-wsl2-precheck.md)）。

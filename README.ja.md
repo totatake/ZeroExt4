@@ -42,7 +42,7 @@ Windows 11 / 10 向けの **`libext2fs` (`e2fsprogs`) + `WinFsp`** ベース高�
 - **2-Tier 高速・安全 WinFsp パイプライン**: Read-Only 時は既定 `FileInfoTimeout = INFINITE` で Windows NT Cache Manager (`CcCopyRead` / `Mm`) と協調し、`PassQueryDirectoryFileName = 1`・`FspGetDirInfoByName`・早期 `Marker` スキップ・統合 Open/Write Stat でメタデータ経路も高速化。
 - **RO Fast I/O エンジン（`--ro-fast` 既定 / `--overlay-fast`。標準経路は `--ro-std` / `--overlay-std`）**: オープンハンドル `cached_extents`・16 シャード `extent_cache`・`O(log N)` 二分探索（配置解決層は `--rw-fast` 読み取りとも共有）・ロックレス物理セクタ直読 (`win32_io_pread_direct`) を実行（RW モード `--rw-std` / `--rw-fast` では未使用）。
 - **非破壊 NTFS Overlay マウント (`--overlay-fast` / `--overlay-std`)**: Lower ext4 を厳密 Read-Only に保ったまま NTFS フォルダへ Copy-up・新規作成・Whiteout 削除（`.wh.*`）を逃がし、O(1) ハッシュマップ、v2 `.wh.__ext4_lower_id` 検証、`--case-sensitive`（`FileCaseSensitiveInfo`）、POSIX 所有者／パーミッション設定（`--uid`/`--gid`/`--inherit-owner`/`--fmode`/`--dmode`）、および `overlay <status|diff|validate|export|reset>` 管理ツールに対応。
-- **Windows ネイティブ非同期 I/O・診断・多層セーフティ**: `FILE_FLAG_OVERLAPPED`＋FLS イベント再利用で `FileObject->Lock` 直列化を解消し、4KB RMW、GPT/MBR/EBR 境界ガード、Dirty Journal／未対応・未検証機能（`encrypt`/`verity`/外部ジャーナル/`bigalloc`/`quota`/`project`/`orphan_present`/`casefold`/`ea_inode`/`largedir`）検出時の RW 抑止（`--ro-fallback`）・MMP 個別診断、Windows 予約名 (`CON`/`NUL` 等) ガード、`version`・非破壊 `fsck-lite`・`doctor` 診断、安全な `unmount` ターゲット検証を搭載。
+- **Windows ネイティブ非同期 I/O・診断・多層セーフティ**: `FILE_FLAG_OVERLAPPED`＋FLS イベント再利用で `FileObject->Lock` 直列化を解消し、4KB RMW、GPT/MBR/EBR 境界ガード、Dirty Journal／未対応・未検証機能（`encrypt`/`verity`/外部ジャーナル/`bigalloc`/`quota`/`project`/`orphan_present`/`casefold`/`ea_inode`/`largedir`）検出時の RW 抑止（`--ro-fallback`）・MMP 個別診断、Windows 予約名 (`CON`/`NUL` 等) ガード、`version`・非破壊 `fsck-lite`・`doctor` 診断（WSL2 / ソース排他ロック プリチェック `doctor --wsl-precheck` を含む、`busy` 検出時は `can_mount_drive: false`）、安全な `unmount` ターゲット検証を搭載。
 - **Perfetto トレース (`--trace`) & Zero-Patch `e2fsprogs`**: 無効時ゼロオーバーヘッドで [Perfetto UI](https://ui.perfetto.dev/) 形式を出力でき、MSVC 互換シムは `compat/` へ分離。
 
 ## クイックスタート
@@ -69,7 +69,7 @@ Chocolatey / 公式 `.msi` による導入や確認コマンドは [利用ガイ
 
 ### 3. GUI 起動または CLI マウント
 
-- **デスクトップ GUI (`.\build\gui\ZeroExt4Gui.exe`)**: 物理ディスク／`.img` の自動検出と JBD2 状態確認、WinFsp 不要のファイルブラウザ（`Mode`・`UID:GID` 表示含む）、RO / Overlay / RW マウント切替（`L:` 優先、`--case-sensitive`、POSIX `--uid`/`--gid`/`--fmode`/`--dmode` 設定、日英切替、ライト／ダークテーマ）、リアルタイム I/O 速度スパークラインおよび累計読取／書込表示、トレイ常駐に対応し、GPLv2 コードを直接リンクせず `zeroext4.exe` を JSON / Named Event IPC で制御します。
+- **デスクトップ GUI (`.\build\gui\ZeroExt4Gui.exe`)**: 物理ディスク／`.img` の自動検出と JBD2 状態確認、WSL2 稼働中 `.vhdx` マウント前の衝突警告、WinFsp 不要のファイルブラウザ（`Mode`・`UID:GID` 表示含む）、RO / Overlay / RW マウント切替（`L:` 優先、`--case-sensitive`、POSIX `--uid`/`--gid`/`--fmode`/`--dmode` 設定、日英切替、ライト／ダークテーマ）、リアルタイム I/O 速度スパークラインおよび累計読取／書込表示、トレイ常駐に対応し、GPLv2 コードを直接リンクせず `zeroext4.exe` を JSON / Named Event IPC で制御します（リリース ZIP 標準版は `.NET 10` 自己完結同梱、[ADR-0016](docs/adr/0016-gui-distribution-model.md)、軽量 `-fd` 版も併存）。
 - **CLI 使用例**:
 
 ```powershell

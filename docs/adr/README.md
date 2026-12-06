@@ -21,6 +21,7 @@
 | `ADR-0013` | NTFS を Upper 層とする非破壊 Overlay マウント と Lower-ID 照合 | Accepted | 2026-11-18 | [0013-ntfs-overlay-mount-and-lower-id-guard.md](0013-ntfs-overlay-mount-and-lower-id-guard.md) |
 | `ADR-0014` | NTFS Overlay における祖先パス成分のケース正規化 | Accepted | 2026-11-29 | [0014-overlay-ancestor-case-normalization.md](0014-overlay-ancestor-case-normalization.md) |
 | `ADR-0015` | エクステント配置解決の単一レイヤー化と fast-io オプション体系（`--ro` / `--ro-fast-io` / `--no-ro-fast-io`、ADR-0012 を Amends） | Accepted | 2026-12-01 | [0015-extent-resolution-single-layer-and-fast-io-options.md](0015-extent-resolution-single-layer-and-fast-io-options.md) |
+| `ADR-0016` | GUI 配布形態（`SelfContained` 標準同梱 + Framework-Dependent 軽量版 `-fd` 併存、`PublishAot` 不採用） | Accepted | 2026-12-06 | [0016-gui-distribution-model.md](0016-gui-distribution-model.md) |
 
 ## 新しい ADR を追加する手順
 

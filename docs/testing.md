@@ -12,7 +12,7 @@
 Windows 10 / 11 x64 環境（Visual Studio 2022 + Python 3.x + 任意で `.NET 10 SDK`）で以下を実行します（**WinFsp SDK はビルド・自動テスト実行時には不要**で、[winfsp.h](../third_party/winfsp/include/winfsp/winfsp.h) と `winfsp_driver_create_test_fs()` によるインプロセス検証に対応しています）：
 
 ```powershell
-# 1. コア C11 ビルド + CTest 7 スイート + GUI ビルド + GUI 自動テスト 13 件 + --self-test
+# 1. コア C11 ビルド + CTest 7 スイート + GUI ビルド + GUI 自動テスト 14 件 + --self-test
 powershell -ExecutionPolicy Bypass -File .\scripts\build_and_test.ps1
 
 # 2. C/CMake/CTest のみ（-SkipGui）
@@ -31,7 +31,7 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 
 ## 2. C/C++ 単体・結合テスト (`ctest` / `zeroext4_tests.exe`)
 
-[tests/test_main.c](../tests/test_main.c) には 7 つの CTest スイート（計 **62 テスト関数**）が登録されています。`zeroext4_tests.exe --suite <name>` でスイート単位の実行も可能です。
+[tests/test_main.c](../tests/test_main.c) には 7 つの CTest スイート（計 **66 テスト関数**）が登録されています。`zeroext4_tests.exe --suite <name>` でスイート単位の実行も可能です。
 
 ### 2.1 `win32_io` ([tests/test_win32_io.c](../tests/test_win32_io.c))
 
@@ -53,6 +53,10 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 | `test_probe_extended_diagnostics_and_mount_advice` | 可読機能フラグ名配列、`last_mount_time`/`last_fsck_time`/`fsck_error_count`、クリーン/Dirty/`encrypt`/スーパーブロック CRC32C 破損時の `ext4_evaluate_mount_advice` 検証 |
 | `test_unsupported_feature_detection_and_ignore_csum` | `verity`/`encrypt`/外部ジャーナル (`s_journal_dev`) 時の RW `-ENOTSUP` 拒否、`journal_dev` 全拒否、CRC32C 破損時の `--ignore-csum-errors` RO 救出／RW `-EINVAL` 拒否検証 |
 | `test_fsck_lite_clean_and_corruptions` | `ext4_fsck_lite_run` の正常イメージ診断、重複物理ブロック・孤立 inode チェーン検出、実行前後イメージバイト不変（厳密 RO）検証 |
+| `test_source_lock_probe_free` | 一時 `.img` に対する `ext4_probe_source_lock()` の `FREE` 判定（`win32_error == 0`）、probe がファイルを作成・変更・削除しないこと |
+| `test_source_lock_probe_busy` | 共有なしハンドルで保持中の `.img` の `BUSY` 判定と `ERROR_SHARING_VIOLATION`（32）取得、ハンドル解放後の `FREE` 復帰 |
+| `test_source_lock_probe_missing` | 存在しないパスの `UNKNOWN` / `DENIED` 判定（`win32_error != 0`）、`NULL` / 空文字列 / `NULL` 出力に対する `-1` 返却と非クラッシュ |
+| `test_wsl_probe_does_not_block` | `ext4_probe_wsl_running()` が内部タイムアウト 3 秒（6 秒以内）で返し doctor フローを止めないこと、`ext4_parse_wsl_running_output()` の `--quiet`/ヘッダ/`(Default)` 境界、`NULL` 引数の `-1` |
 | `test_space_calculation_and_rw_feature_gates` | `ext4_compute_space_from_counts()` と `statfs`/`probe` 一致、MMP 個別診断、`bigalloc`/`quota`/`project`/`orphan_present`/`casefold`/`ea_inode`/`largedir` の RW `-ENOTSUP` 拒否検証 |
 
 ### 2.3 `vfs_operations` ([tests/test_vfs_operations.c](../tests/test_vfs_operations.c))
@@ -136,7 +140,7 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 
 ## 3. GUI 自動テスト (`ZeroExt4.Gui.Tests` / `--self-test`)
 
-[gui/ZeroExt4.Gui.Tests/Program.cs](../gui/ZeroExt4.Gui.Tests/Program.cs) に **13 件** の自動テストが実装されており、`scripts/build_gui.ps1` ではテスト実行に加えて実バイナリの `ZeroExt4Gui.exe --self-test` も検証します。
+[gui/ZeroExt4.Gui.Tests/Program.cs](../gui/ZeroExt4.Gui.Tests/Program.cs) に **14 件** の自動テストが実装されており、`scripts/build_gui.ps1` ではテスト実行に加えて実バイナリの `ZeroExt4Gui.exe --self-test` も検証します。
 
 | テスト名 | 主な検証内容 |
 | :--- | :--- |
@@ -153,6 +157,7 @@ CI（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）およびリリ�
 | `TrayIconService_MountUnmountMenuRebuild` | マウント／アンマウントに伴うシステムトレイメニュー再構築検証 |
 | `LiveCoreCli_InspectAndBrowseIntegration` | 実 `zeroext4.exe` サブプロセス起動による `inspect`（拡張診断）／`doctor`／`overlay`（`diff`/`validate`/`export`/`reset`）／`ls --json` 疎結合統合検証 |
 | `Phase3_FsckLiteArgsAndLiveIntegration` | `BuildFsckLiteArgs` および実 `zeroext4.exe fsck-lite --json` サブプロセス起動による `FsckLiteReport` JSON 統合検証 |
+| `Phase4_DoctorWslParsingAndSummary` | `doctor --json` 旧 CLI（`wsl` 欠落）後方互換、WSL2 競合 (`busy`)／非競合 (`free`) パースおよび `MainViewModel.FormatDoctorSummary` 表示検証 |
 
 ---
 
